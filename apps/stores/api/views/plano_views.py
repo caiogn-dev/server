@@ -11,12 +11,17 @@ from .storefront_views import CheckoutThrottle, PublicWriteThrottle, get_active_
 logger = logging.getLogger(__name__)
 
 
-def _vitrine(store) -> dict:
+def _previa(request) -> bool:
+    valor = request.query_params.get('previa') or (getattr(request, 'data', None) or {}).get('previa')
+    return str(valor or '') in ('1', 'true')
+
+
+def _vitrine(store, previa: bool = False) -> dict:
     """Tamanhos e faixas com os produtos de cada uma (nome, foto, preço avulso)."""
     from apps.stores.models import StoreProduct
     from apps.stores.services.plano_de_saladas import PlanoDeSaladas
 
-    cfg = PlanoDeSaladas.config(store)
+    cfg = PlanoDeSaladas.config(store, previa=previa)
     ids = {str(p) for f in cfg['faixas'] for p in (f.get('produtos') or [])}
     produtos = {
         str(p.id): p for p in StoreProduct.objects.filter(store=store, id__in=ids, status='active')
@@ -66,7 +71,7 @@ class PlanosView(APIView):
         from apps.stores.services.plano_de_saladas import PlanoDeSaladas
 
         store = get_active_store(store_slug)
-        dados = _vitrine(store)
+        dados = _vitrine(store, previa=_previa(request))
         phone = (request.query_params.get('phone') or '').strip()
         verificado = bool(phone) and telefone_comprovado(request, phone)
         # Sem prova do número não se responde nada sobre ele: senão a vitrine
@@ -103,6 +108,7 @@ class PlanoCompraView(APIView):
                 sabores=[str(s) for s in sabores][:20],
                 payer_name=(request.data.get('name') or '').strip(),
                 payer_email=(request.data.get('email') or '').strip(),
+                previa=_previa(request),
             )
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

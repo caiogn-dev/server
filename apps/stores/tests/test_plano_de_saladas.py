@@ -292,3 +292,44 @@ def test_gratis_da_fidelidade_nao_abate_a_salada_que_o_plano_ja_pagou(loja, sala
         )
     assert pedido.discount == Decimal('39.99')
     assert pedido.metadata['loyalty_reward']['applied'] is False
+
+
+@pytest.mark.django_db
+class TestPrevia:
+    """Antes de ligar para todo mundo, o dono vê pelo link ?previa=1 (28/11)."""
+
+    def _modo_previa(self, loja):
+        cfg = loja.metadata['planos_de_saladas']
+        cfg['ativo'] = False
+        cfg['previa'] = True
+        cfg['tamanhos'].append({'id': 'teste', 'nome': 'Teste', 'saladas': 1, 'entregas': 1,
+                                'dias': 7, 'oculto': True, 'preco_fixo': '1.00'})
+        loja.save(update_fields=['metadata'])
+
+    def test_cliente_nao_ve_nada(self, client, loja, saladas):
+        self._modo_previa(loja)
+        r = client.get(f'/api/v1/stores/{loja.slug}/planos/')
+        assert r.data['ativo'] is False
+
+    def test_link_de_previa_mostra_tudo_inclusive_o_teste(self, client, loja, saladas):
+        self._modo_previa(loja)
+        r = client.get(f'/api/v1/stores/{loja.slug}/planos/?previa=1')
+        assert r.data['ativo'] is True
+        assert 'teste' in [t['id'] for t in r.data['tamanhos']]
+
+    def test_sem_previa_nao_compra(self, loja, saladas):
+        self._modo_previa(loja)
+        with pytest.raises(ValueError):
+            PlanoDeSaladas.cotar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+
+    def test_plano_de_teste_custa_um_real(self, loja, saladas):
+        self._modo_previa(loja)
+        cotacao = PlanoDeSaladas.cotar(loja, 'teste', 'classico', [str(saladas['queridinha'].id)], previa=True)
+        assert cotacao['valor'] == Decimal('1.00') and cotacao['saladas'] == 1
+
+    def test_oculto_nao_aparece_fora_da_previa_mesmo_ligado(self, client, loja, saladas):
+        cfg = loja.metadata['planos_de_saladas']
+        cfg['tamanhos'].append({'id': 'teste', 'nome': 'Teste', 'saladas': 1, 'oculto': True, 'preco_fixo': '1.00'})
+        loja.save(update_fields=['metadata'])
+        r = client.get(f'/api/v1/stores/{loja.slug}/planos/')
+        assert 'teste' not in [t['id'] for t in r.data['tamanhos']]

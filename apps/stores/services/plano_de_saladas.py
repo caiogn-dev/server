@@ -53,12 +53,18 @@ class PlanoDeSaladas:
     # ── configuração ────────────────────────────────────────────────────
 
     @staticmethod
-    def config(store) -> dict:
+    def config(store, previa: bool = False) -> dict:
+        """`previa`: o dono vê (e compra) pelo link ?previa=1 antes de ligar
+        para todo mundo — com `ativo: false, previa: true` no metadata o
+        cliente comum não vê nada. Tamanho/faixa `oculto` (ex.: plano de teste
+        de R$ 1) só existe na prévia."""
         bruto = (getattr(store, 'metadata', None) or {}).get('planos_de_saladas') or {}
+        na_previa = bool(previa and bruto.get('previa'))
+        visivel = lambda x: x.get('id') and (na_previa or not x.get('oculto'))  # noqa: E731
         return {
-            'ativo': bool(bruto.get('ativo')),
-            'tamanhos': [t for t in (bruto.get('tamanhos') or []) if t.get('id')],
-            'faixas': [f for f in (bruto.get('faixas') or []) if f.get('id')],
+            'ativo': bool(bruto.get('ativo')) or na_previa,
+            'tamanhos': [t for t in (bruto.get('tamanhos') or []) if visivel(t)],
+            'faixas': [f for f in (bruto.get('faixas') or []) if visivel(f)],
         }
 
     @staticmethod
@@ -70,10 +76,10 @@ class PlanoDeSaladas:
         return next((f for f in cfg['faixas'] if f['id'] == faixa_id), None)
 
     @staticmethod
-    def cotar(store, tamanho_id: str, faixa_id: str, sabores) -> dict:
+    def cotar(store, tamanho_id: str, faixa_id: str, sabores, previa: bool = False) -> dict:
         """Preço e conteúdo do plano escolhido. Levanta ValueError com a frase
         que o cliente lê quando a escolha não fecha."""
-        cfg = PlanoDeSaladas.config(store)
+        cfg = PlanoDeSaladas.config(store, previa=previa)
         if not cfg['ativo']:
             raise ValueError('Os planos não estão ativos nesta loja.')
         tamanho = PlanoDeSaladas._tamanho(cfg, tamanho_id)
@@ -102,6 +108,11 @@ class PlanoDeSaladas:
         saladas = int(tamanho.get('saladas') or 0)
         if saladas <= 0 or preco <= 0:
             raise ValueError('Plano indisponível.')
+        valor = _dinheiro(preco * saladas)
+        if tamanho.get('preco_fixo') is not None:
+            # Plano de teste do dono: valor fechado (R$ 1), independe da faixa.
+            valor = _dinheiro(tamanho['preco_fixo'])
+            preco = _dinheiro(valor / saladas)
         premium = [str(p) for p in (faixa.get('premium') or []) if str(p) in escolhidos]
         a_cada = int(faixa.get('premium_a_cada') or 0)
         return {
@@ -114,14 +125,14 @@ class PlanoDeSaladas:
             'saladas': saladas,
             'entregas': int(tamanho.get('entregas') or 0),
             'dias': int(tamanho.get('dias') or 30),
-            'valor': _dinheiro(preco * saladas),
+            'valor': valor,
         }
 
     # ── compra ──────────────────────────────────────────────────────────
 
     @staticmethod
     def reservar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
-                 payer_name: str = '') -> dict:
+                 payer_name: str = '', previa: bool = False) -> dict:
         """Cria o plano PENDENTE e a referência da cobrança. Sem crédito ainda."""
         from apps.core.utils import normalize_phone_number
         from apps.stores.models import StoreSaladPlan
@@ -129,7 +140,7 @@ class PlanoDeSaladas:
         telefone = normalize_phone_number(phone or '')
         if not telefone:
             raise ValueError('Informe um celular válido: é nele que o plano fica.')
-        cotacao = PlanoDeSaladas.cotar(store, tamanho_id, faixa_id, sabores)
+        cotacao = PlanoDeSaladas.cotar(store, tamanho_id, faixa_id, sabores, previa=previa)
         referencia = f'{PREFIXO}{uuid.uuid4().hex[:16]}'
         plano = StoreSaladPlan.objects.create(
             store=store, phone=telefone,
@@ -145,11 +156,11 @@ class PlanoDeSaladas:
 
     @staticmethod
     def comprar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
-                payer_name: str = '', payer_email: str = '') -> dict:
+                payer_name: str = '', payer_email: str = '', previa: bool = False) -> dict:
         from apps.stores.services.checkout_service import CheckoutService
 
         reserva = PlanoDeSaladas.reservar(
-            store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
+            store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name, previa=previa,
         )
         payload = {'external_reference': reserva['referencia'],
                    'payer_name': payer_name or 'Cliente'}
