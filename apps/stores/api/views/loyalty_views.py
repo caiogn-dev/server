@@ -602,7 +602,7 @@ class CarteiraView(APIView):
 
         store = get_active_store(store_slug)
         if not CashbackService.is_enabled(store):
-            return Response({'ativa': False, 'pacotes': [], 'saldo': '0.00'})
+            return Response({'ativa': False, 'pacotes': [], 'saldo': '0.00', 'chamada': ''})
 
         pacotes = CarteiraService.pacotes(store)
         phone = (request.query_params.get('phone') or '').strip()
@@ -618,9 +618,15 @@ class CarteiraView(APIView):
                     'id': p['id'], 'nome': p['nome'],
                     'paga': str(p['paga']), 'credito': str(p['credito']),
                     'bonus': str(p['bonus']),
+                    # Plano de assinatura = saldo + entregas grátis. Sem este
+                    # número a tela não tinha como dizer "10 entregas grátis".
+                    'cupons_entrega': p['cupons_entrega'],
                 }
                 for p in pacotes
             ],
+            # Frase do card de planos no topo do cardápio. Texto da loja, não
+            # do código: o que vale para salada não vale para pizza.
+            'chamada': str((store.metadata or {}).get('carteira_chamada') or ''),
             'validade_dias': CashbackService.expiry_days(store),
             # Duas validades, dois dinheiros: o bônus vence rápido para criar
             # urgência; o que a cliente pagou dura mais. Prometer 3 meses e a
