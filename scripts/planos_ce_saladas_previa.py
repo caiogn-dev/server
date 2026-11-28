@@ -27,7 +27,7 @@ loja.metadata = {
             {'id': 'mensal', 'nome': 'Mensal', 'saladas': 15, 'entregas': 10, 'dias': 30},
             {'id': 'quinzenal', 'nome': 'Quinzenal', 'saladas': 10, 'entregas': 5, 'dias': 15},
             {'id': 'semanal', 'nome': 'Semanal', 'saladas': 5, 'entregas': 3, 'dias': 7},
-            {'id': 'teste', 'nome': 'Teste (só prévia)', 'saladas': 1, 'entregas': 1, 'dias': 7,
+            {'id': 'teste', 'nome': 'Teste', 'saladas': 1, 'entregas': 1, 'dias': 7,
              'oculto': True, 'preco_fixo': '1.00'},
         ],
         'faixas': [
