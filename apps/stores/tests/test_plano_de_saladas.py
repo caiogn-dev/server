@@ -333,3 +333,11 @@ class TestPrevia:
         loja.save(update_fields=['metadata'])
         r = client.get(f'/api/v1/stores/{loja.slug}/planos/')
         assert 'teste' not in [t['id'] for t in r.data['tamanhos']]
+
+    def test_vitrine_manda_o_preco_fechado_do_plano_de_teste(self, client, loja, saladas):
+        """28/11: a tela mostrava R$ 34,90 no Teste e o Pix sairia de R$ 1."""
+        self._modo_previa(loja)
+        r = client.get(f'/api/v1/stores/{loja.slug}/planos/?previa=1')
+        teste = next(t for t in r.data['tamanhos'] if t['id'] == 'teste')
+        assert teste['preco_fixo'] == '1.00'
+        assert 'preco_fixo' not in next(t for t in r.data['tamanhos'] if t['id'] == 'mensal')

@@ -53,7 +53,10 @@ def _vitrine(store, previa: bool = False) -> dict:
         'tamanhos': [
             {'id': t['id'], 'nome': t.get('nome') or t['id'],
              'saladas': int(t.get('saladas') or 0), 'entregas': int(t.get('entregas') or 0),
-             'dias': int(t.get('dias') or 30)}
+             'dias': int(t.get('dias') or 30),
+             # Plano de valor fechado (teste do dono): a tela tem que cobrar o
+             # mesmo que o Pix, senão mostra 34,90 e cobra 1,00.
+             **({'preco_fixo': str(t['preco_fixo'])} if t.get('preco_fixo') is not None else {})}
             for t in cfg['tamanhos']
         ],
         'faixas': faixas,
