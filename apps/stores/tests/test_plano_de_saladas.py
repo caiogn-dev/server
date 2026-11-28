@@ -411,3 +411,13 @@ class TestVendaDePlanoNaoEPedidoDeComida:
     def test_fica_fora_do_historico(self):
         from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
         assert 'plano' in FONTES_FORA_DO_HISTORICO
+
+
+@pytest.mark.django_db
+def test_painel_e_comanda_mostram_a_linha_do_plano(loja, saladas):
+    """Sem isto o plano virava "Desconto" genérico — ou "Cupom X" se houvesse cupom."""
+    from apps.stores.services.descontos_do_pedido import descontos_do_pedido
+    _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+    pedido = _pedir(loja, [(saladas['queridinha'], 2), (saladas['especial'], 1)])
+    linhas = descontos_do_pedido(pedido)
+    assert linhas == [{'tipo': 'plano', 'rotulo': 'Plano de saladas (2 saladas)', 'valor': '79.98'}]

@@ -47,8 +47,10 @@ def descontos_do_pedido(order) -> list[dict]:
     resgate = metadata.get('loyalty_reward') or {}
     fidelidade = _dec(resgate.get('discount')) if resgate.get('applied') else Decimal('0.00')
     cashback = _dec(metadata.get('cashback_aplicado'))
+    plano_info = metadata.get('plano_de_saladas') or {}
+    plano = _dec(plano_info.get('desconto'))
 
-    restante = total - fidelidade - cashback
+    restante = total - fidelidade - cashback - plano
     if restante < 0:
         return [{'tipo': 'desconto', 'rotulo': 'Desconto', 'valor': str(total)}]
 
@@ -70,6 +72,14 @@ def descontos_do_pedido(order) -> list[dict]:
         if item:
             linha['item'] = item
         linhas.append(linha)
+
+    if plano > 0:
+        n = int(plano_info.get('saladas') or 0)
+        linhas.append({
+            'tipo': 'plano',
+            'rotulo': f'Plano de saladas ({n} salada{"s" if n != 1 else ""})',
+            'valor': str(plano),
+        })
 
     if cashback > 0:
         linhas.append({'tipo': 'cashback', 'rotulo': 'Cashback usado', 'valor': str(cashback)})
