@@ -1212,6 +1212,25 @@ class CheckoutService:
                 'threshold': loyalty_status.get('threshold', 10),
             }
         
+        # Plano de saladas (28/11): a salada que o cliente já pagou no plano
+        # sai a R$ 0. Automático — o plano é dele, não é opt-in como o
+        # cashback. Antes da retirada e do cashback, que incidem sobre o que
+        # sobra para pagar. A baixa acontece depois que o pedido existe.
+        from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+        desconto_do_plano, alocacao_do_plano = PlanoDeSaladas.desconto_do_carrinho(
+            store, (customer_data or {}).get('phone') or '', cart, telefone_verificado,
+        )
+        plano_aplicado = {
+            'saladas': sum(a[1] for a in alocacao_do_plano),
+            'desconto': float(desconto_do_plano),
+        }
+        discount += desconto_do_plano
+        if desconto_do_plano > 0 and loyalty_reward.get('applied'):
+            # A grátis da fidelidade abateria a MESMA salada que o plano já
+            # pagou. O plano vence e o brinde fica guardado para outro pedido.
+            discount -= Decimal(str(loyalty_reward['discount']))
+            loyalty_reward = {'applied': False, 'count': 0, 'discount': 0.0}
+
         # Cashback: opt-in. O cliente decide no carrinho se gasta agora ou
         # guarda — o saldo é dele e vence em 60 dias, então quem escolhe
         # quando queimar é quem vai sentir falta.
@@ -1312,6 +1331,7 @@ class CheckoutService:
                 'estimated_minutes': delivery_info.get('estimated_minutes'),
                 'loyalty_reward': loyalty_reward,
                 'cashback_aplicado': float(cashback_aplicado),
+                **({'plano_de_saladas': plano_aplicado} if plano_aplicado['saladas'] else {}),
                 # Quem indicou vem do link (?indica=). Fica no pedido porque o
                 # crédito só sai quando o pedido é PAGO, e nesse momento o
                 # carrinho e a sessão do navegador já não existem.
@@ -1360,6 +1380,11 @@ class CheckoutService:
             from apps.stores.services.carteira_service import CarteiraService
             CarteiraService.consumir_cupom_de_entrega(
                 store, (customer_data or {}).get('phone') or '', order, frete_por_cupom,
+            )
+
+        if plano_aplicado['saladas']:
+            PlanoDeSaladas.consumir(
+                store, (customer_data or {}).get('phone') or '', order, cart,
             )
 
         if cashback_aplicado > 0:
@@ -2841,6 +2866,12 @@ class CheckoutService:
             from apps.stores.services import pix_billing_service
             if pix_billing_service.eh_fatura_de_assinatura(store_payment.external_reference):
                 pix_billing_service.apply_invoice_paid(store_payment)
+
+            # Plano de saladas: ativa as saladas e as entregas do plano pago.
+            # Mesma razão da carteira abaixo: antes da venda avulsa genérica.
+            from apps.stores.services.plano_de_saladas import PlanoDeSaladas, e_de_plano
+            if e_de_plano(store_payment.external_reference):
+                return PlanoDeSaladas.aplicar_pagamento(store_payment)
 
             # Compra de saldo da carteira. Precisa vir ANTES da venda avulsa:
             # aquela cria um pedido genérico "Cobrança por link de pagamento",

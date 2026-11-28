@@ -65,6 +65,7 @@ from .review import StoreReview, StoreProductReview
 # Loyalty
 from .loyalty import StoreLoyaltyAccount, StoreLoyaltyTransaction
 from .cashback import StoreCashbackLot, StoreCashbackRedemption, StoreDeliveryCoupon, StoreDeliveryCouponUse
+from .plano_de_saladas import StoreSaladPlan, StoreSaladPlanUse
 
 # Cash (PDV)
 from .cash import StoreCashSession, StoreCashMovement
@@ -139,6 +140,8 @@ __all__ = [
     'StoreCashbackRedemption',
     'StoreDeliveryCoupon',
     'StoreDeliveryCouponUse',
+    'StoreSaladPlan',
+    'StoreSaladPlanUse',
     # Cash (PDV)
     'StoreCashSession',
     'StoreCashMovement',

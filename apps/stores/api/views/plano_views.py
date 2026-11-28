@@ -1,0 +1,115 @@
+"""Vitrine e compra do plano de saladas (storefront, AllowAny com throttle)."""
+import logging
+
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .storefront_views import CheckoutThrottle, PublicWriteThrottle, get_active_store
+
+logger = logging.getLogger(__name__)
+
+
+def _vitrine(store) -> dict:
+    """Tamanhos e faixas com os produtos de cada uma (nome, foto, preço avulso)."""
+    from apps.stores.models import StoreProduct
+    from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+
+    cfg = PlanoDeSaladas.config(store)
+    ids = {str(p) for f in cfg['faixas'] for p in (f.get('produtos') or [])}
+    produtos = {
+        str(p.id): p for p in StoreProduct.objects.filter(store=store, id__in=ids, status='active')
+    }
+    faixas = []
+    for f in cfg['faixas']:
+        precos = f.get('precos') or {}
+        itens = [
+            {
+                'id': pid, 'nome': produtos[pid].name,
+                'preco': str(produtos[pid].price),
+                'foto': produtos[pid].get_main_image_url() or '',
+                'premium': pid in {str(x) for x in (f.get('premium') or [])},
+            }
+            for pid in (str(x) for x in (f.get('produtos') or [])) if pid in produtos
+        ]
+        if not itens:
+            continue
+        faixas.append({
+            'id': f['id'], 'nome': f.get('nome') or f['id'],
+            'descricao': f.get('descricao') or '',
+            # 'todos' = sem escolha (vale a faixa inteira); senão, nº de sabores → preço.
+            'precos': {str(k): str(v) for k, v in precos.items()},
+            'premium_a_cada': int(f.get('premium_a_cada') or 0),
+            'produtos': itens,
+        })
+    return {
+        'ativo': cfg['ativo'] and bool(faixas) and bool(cfg['tamanhos']),
+        'tamanhos': [
+            {'id': t['id'], 'nome': t.get('nome') or t['id'],
+             'saladas': int(t.get('saladas') or 0), 'entregas': int(t.get('entregas') or 0),
+             'dias': int(t.get('dias') or 30)}
+            for t in cfg['tamanhos']
+        ],
+        'faixas': faixas,
+        'chamada': str((store.metadata or {}).get('planos_chamada') or ''),
+    }
+
+
+class PlanosView(APIView):
+    """GET — vitrine dos planos + os planos de quem está olhando (se comprovou o número)."""
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicWriteThrottle]
+
+    def get(self, request, store_slug):
+        from apps.stores.services.carteira_service import telefone_comprovado
+        from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+
+        store = get_active_store(store_slug)
+        dados = _vitrine(store)
+        phone = (request.query_params.get('phone') or '').strip()
+        verificado = bool(phone) and telefone_comprovado(request, phone)
+        # Sem prova do número não se responde nada sobre ele: senão a vitrine
+        # vira oráculo de "este telefone é assinante".
+        dados['telefone_verificado'] = verificado
+        dados['meus'] = PlanoDeSaladas.creditos(store, phone) if verificado else []
+        # Entregas grátis que ainda restam (dos planos e dos pacotes): o
+        # checkout precisa delas para mostrar o frete que o servidor vai zerar.
+        from apps.stores.services.carteira_service import CarteiraService
+        dados['entregas_restantes'] = (
+            CarteiraService.cupons_de_entrega_disponiveis(store, phone) if verificado else 0
+        )
+        return Response(dados)
+
+
+class PlanoCompraView(APIView):
+    """POST — gera o Pix do plano. As saladas entram quando o Pix é pago."""
+    permission_classes = [AllowAny]
+    throttle_classes = [CheckoutThrottle]
+
+    def post(self, request, store_slug):
+        from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+
+        store = get_active_store(store_slug)
+        sabores = request.data.get('sabores') or []
+        if not isinstance(sabores, list):
+            return Response({'error': 'Sabores inválidos.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            resultado = PlanoDeSaladas.comprar(
+                store,
+                phone=(request.data.get('phone') or '').strip(),
+                tamanho_id=(request.data.get('tamanho') or '').strip(),
+                faixa_id=(request.data.get('faixa') or '').strip(),
+                sabores=[str(s) for s in sabores][:20],
+                payer_name=(request.data.get('name') or '').strip(),
+                payer_email=(request.data.get('email') or '').strip(),
+            )
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('plano: falha ao gerar cobrança em %s', store.slug)
+            return Response(
+                {'error': 'Não foi possível gerar o Pix agora. Tente de novo em instantes.'},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(resultado, status=status.HTTP_201_CREATED)

@@ -231,6 +231,7 @@ from .api.integracoes_views import (
 from .api.payment_views import (
     StorePaymentViewSet, StorePaymentGatewayViewSet, StorePaymentWebhookEventViewSet
 )
+from .api.views.plano_views import PlanosView, PlanoCompraView
 from .api.views.loyalty_views import (
     LoyaltyResgateManualView, LoyaltyImpactoView,
     LoyaltyStatusView, LoyaltyRedeemCheckView, LoyaltyAccountsView,
@@ -370,6 +371,8 @@ store_frontend_patterns = [
     path('carteira/', CarteiraView.as_view(), name='store-carteira'),
     path('indicacoes/', IndicacoesView.as_view(), name='store-indicacoes'),
     path('carteira/comprar/', CarteiraCompraView.as_view(), name='store-carteira-comprar'),
+    path('planos/', PlanosView.as_view(), name='store-planos'),
+    path('planos/comprar/', PlanoCompraView.as_view(), name='store-planos-comprar'),
     path('conquistas/', ConquistasView.as_view(), name='store-conquistas'),
     path('loyalty/guest-status/', LoyaltyGuestStatusView.as_view(), name='store-loyalty-guest-status'),
 

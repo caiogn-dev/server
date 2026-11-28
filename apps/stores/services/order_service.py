@@ -354,6 +354,9 @@ class OrderService:
         # Idem para o brinde de fidelidade trocado neste pedido.
         from .loyalty_service import LoyaltyService
         LoyaltyService.devolver_resgate(order)
+        # E as saladas do plano gastas neste pedido voltam para o plano.
+        from .plano_de_saladas import PlanoDeSaladas
+        PlanoDeSaladas.devolver(order)
 
     def _liquidar_pagamento_do_cancelado(self, order) -> None:
         """Ao cancelar, o pagamento deixa de estar 'paid' ou 'pending'.
