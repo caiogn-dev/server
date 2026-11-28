@@ -209,6 +209,36 @@ class TestCheckout:
         assert pedido.discount == Decimal('199.95')
         assert PlanoDeSaladas.creditos(loja, TELEFONE) == []
 
+    def test_promocao_mais_barata_que_o_plano_cobra_a_promo_e_guarda_o_credito(self, loja, saladas):
+        """28/11, dono: na quinta a Queridinha sai por R$ 32,90; o assinante
+        pagou R$ 33,90 por salada. Gastar o crédito ali é perder dinheiro —
+        cobra a promoção e o crédito fica para outro dia."""
+        from unittest.mock import PropertyMock, patch
+        _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+
+        with patch.object(StoreCartItem, 'unit_price', new_callable=PropertyMock,
+                          return_value=Decimal('32.90')):
+            pedido = _pedir(loja, [(saladas['queridinha'], 1)])
+
+        assert 'plano_de_saladas' not in (pedido.metadata or {})
+        [plano] = PlanoDeSaladas.creditos(loja, TELEFONE)
+        assert plano['restantes'] == 15
+
+    def test_promocao_acima_do_preco_do_plano_usa_o_credito(self, loja, saladas):
+        from unittest.mock import PropertyMock, patch
+        _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+
+        with patch.object(StoreCartItem, 'unit_price', new_callable=PropertyMock,
+                          return_value=Decimal('35.90')):
+            pedido = _pedir(loja, [(saladas['queridinha'], 1)])
+
+        assert pedido.metadata['plano_de_saladas']['saladas'] == 1
+
+    def test_creditos_dizem_quanto_custou_cada_salada(self, loja, saladas):
+        _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+        [plano] = PlanoDeSaladas.creditos(loja, TELEFONE)
+        assert plano['preco_unitario'] == '33.90'
+
     def test_premium_do_all_tem_limite(self, loja, saladas):
         """15 saladas no ALL = no máximo 3 Salmões (1 a cada 5)."""
         _comprar(loja, 'mensal', 'all', [])
@@ -341,3 +371,14 @@ class TestPrevia:
         teste = next(t for t in r.data['tamanhos'] if t['id'] == 'teste')
         assert teste['preco_fixo'] == '1.00'
         assert 'preco_fixo' not in next(t for t in r.data['tamanhos'] if t['id'] == 'mensal')
+
+
+@pytest.mark.django_db
+def test_vitrine_manda_a_foto_recortada_do_sabor(client, loja, saladas):
+    q = str(saladas['queridinha'].id)
+    loja.metadata['planos_de_saladas']['recortes'] = {q: 'https://x/recorte/q.webp'}
+    loja.save(update_fields=['metadata'])
+    r = client.get(f'/api/v1/stores/{loja.slug}/planos/')
+    produtos = {p['id']: p for f in r.data['faixas'] for p in f['produtos']}
+    assert produtos[q]['recorte'] == 'https://x/recorte/q.webp'
+    assert produtos[str(saladas['lombo'].id)]['recorte'] == ''

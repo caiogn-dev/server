@@ -301,6 +301,7 @@ class PlanoDeSaladas:
                 'id': str(p.id), 'tamanho_nome': p.tamanho_nome, 'faixa_nome': p.faixa_nome,
                 'sabores': list(p.sabores), 'restantes': p.restantes, 'saladas': p.saladas,
                 'premium': list(p.premium), 'premium_restantes': p.premium_restantes,
+                'preco_unitario': str(p.preco_unitario),
                 'expira_em': p.expires_at.isoformat() if p.expires_at else None,
             }
             for p in PlanoDeSaladas._ativos(store, phone)
@@ -333,6 +334,11 @@ class PlanoDeSaladas:
         for produto_id, preco in unidades:
             for p in planos:
                 if produto_id not in p.sabores or sobra[p.id][0] <= 0:
+                    continue
+                # Promoção do dia mais barata que a salada do plano: cobra a
+                # promoção e guarda o crédito (dono, 28/11) — gastar o crédito
+                # ali faria o assinante pagar mais caro que quem não assinou.
+                if preco < Decimal(str(p.preco_unitario or 0)):
                     continue
                 e_premium = produto_id in (p.premium or [])
                 if e_premium and sobra[p.id][1] <= 0:

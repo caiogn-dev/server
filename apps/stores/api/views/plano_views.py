@@ -26,6 +26,9 @@ def _vitrine(store, previa: bool = False) -> dict:
     produtos = {
         str(p.id): p for p in StoreProduct.objects.filter(store=store, id__in=ids, status='active')
     }
+    # Foto recortada (sem fundo) por sabor, para a vitrine da assinatura —
+    # cadastro da loja em `planos_de_saladas.recortes = {produto_id: url}`.
+    recortes = ((store.metadata or {}).get('planos_de_saladas') or {}).get('recortes') or {}
     faixas = []
     for f in cfg['faixas']:
         precos = f.get('precos') or {}
@@ -34,6 +37,7 @@ def _vitrine(store, previa: bool = False) -> dict:
                 'id': pid, 'nome': produtos[pid].name,
                 'preco': str(produtos[pid].price),
                 'foto': produtos[pid].get_main_image_url() or '',
+                'recorte': str(recortes.get(pid) or ''),
                 'premium': pid in {str(x) for x in (f.get('premium') or [])},
             }
             for pid in (str(x) for x in (f.get('produtos') or [])) if pid in produtos
