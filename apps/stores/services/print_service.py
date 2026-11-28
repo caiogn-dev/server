@@ -671,7 +671,15 @@ def enqueue_order_print_job(
     dedupe: bool = True,
     requested_by: str = '',
     layout: dict | None = None,
-) -> PrintJobResult:
+) -> PrintJobResult | None:
+    from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
+    if (
+        order.source in FONTES_FORA_DO_HISTORICO
+        and source == StorePrintJob.Source.ORDER_CREATED
+    ):
+        # Venda de saldo/plano: nada para a cozinha. Reimpressão manual
+        # (outra `source`) continua possível.
+        return None
     payload = build_order_print_payload(order, template=template, layout=layout)
     papel = (
         StorePrintAgent.IMPRIME_RECIBO

@@ -382,3 +382,32 @@ def test_vitrine_manda_a_foto_recortada_do_sabor(client, loja, saladas):
     produtos = {p['id']: p for f in r.data['faixas'] for p in f['produtos']}
     assert produtos[q]['recorte'] == 'https://x/recorte/q.webp'
     assert produtos[str(saladas['lombo'].id)]['recorte'] == ''
+
+
+@pytest.mark.django_db
+class TestVendaDePlanoNaoEPedidoDeComida:
+    """28/11: a venda do plano nasce como StoreOrder (source='plano') para
+    entrar no faturamento — mas não é comida. Igual à carteira: sem bipe de
+    pedido novo, fora do quadro, fora da impressão."""
+
+    def _venda(self, loja, saladas):
+        reserva = _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
+        return StoreOrder.objects.get(source='plano', store=loja)
+
+    def test_aviso_diz_plano_vendido_e_nao_novo_pedido(self, loja, saladas):
+        from apps.stores.tasks import texto_do_aviso_de_pedido
+        pedido = self._venda(loja, saladas)
+        titulo, mensagem, _ = texto_do_aviso_de_pedido(pedido)
+        assert 'Plano' in titulo and 'Novo pedido' not in titulo
+        assert 'nada para preparar' in mensagem
+
+    def test_nao_imprime(self, loja, saladas):
+        from apps.stores.models import StorePrintJob
+        from apps.stores.services.print_service import enqueue_order_print_job
+        pedido = self._venda(loja, saladas)
+        enqueue_order_print_job(pedido)
+        assert not StorePrintJob.objects.filter(order=pedido).exists()
+
+    def test_fica_fora_do_historico(self):
+        from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
+        assert 'plano' in FONTES_FORA_DO_HISTORICO

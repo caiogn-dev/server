@@ -28,7 +28,9 @@ from .janelas import Janela
 from .series import resumo_de_lista
 
 # Origens que o Histórico de pedidos esconde por padrão (ver StoreOrderViewSet).
-FONTES_FORA_DO_HISTORICO = ('carteira',)
+# Vendas que NÃO são comida (saldo pré-pago e plano de saladas, 28/11): entram
+# no faturamento, mas não no quadro, na comanda nem no bipe de pedido novo.
+FONTES_FORA_DO_HISTORICO = ('carteira', 'plano')
 
 
 def recorte_do_historico(loja, janela: Janela):

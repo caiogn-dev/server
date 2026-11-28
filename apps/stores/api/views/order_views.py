@@ -140,7 +140,8 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             # Sai da VISUALIZAÇÃO, nunca do dado: relatórios consultam
             # StoreOrder direto e continuam contando. E `?source=carteira`
             # traz de volta, que é como o dono confere o que vendeu.
-            qs = qs.exclude(source='carteira')
+            from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
+            qs = qs.exclude(source__in=FONTES_FORA_DO_HISTORICO)
 
         # O quadro de pedidos mostra o que está em aberto (de qualquer dia) e os
         # entregues de HOJE. Sem este recorte a tela baixava os 500 mais

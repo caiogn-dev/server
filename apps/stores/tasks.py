@@ -105,6 +105,15 @@ def texto_do_aviso_de_pedido(order) -> tuple[str, str, str]:
     quadro, não achou nada e concluiu que o pedido tinha sumido.
     """
     nome = order.customer_name or 'Cliente'
+    if getattr(order, 'source', '') == 'plano':
+        item = order.items.first()
+        descricao = item.product_name if item else 'Plano de saladas'
+        return (
+            f"🥗 Plano vendido — {nome}",
+            f"{nome} assinou: {descricao} (R$ {order.total:.2f}). "
+            "Não é pedido: nada para preparar agora.",
+            '/loyalty',
+        )
     if getattr(order, 'source', '') == 'carteira':
         credito = (order.metadata or {}).get('credito_concedido') or order.total
         return (
