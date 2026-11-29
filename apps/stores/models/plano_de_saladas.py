@@ -41,6 +41,9 @@ class StoreSaladPlan(models.Model):
     payer_name = models.CharField(max_length=120, blank=True, default='')
     paid_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
+    # Ações do lojista no painel (estender, creditar, cancelar): quem, quando,
+    # quanto e por quê. Ajuste sem rastro é como crédito some sem ninguém saber.
+    ajustes = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

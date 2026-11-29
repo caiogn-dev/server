@@ -2,7 +2,7 @@
 import logging
 
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -126,3 +126,37 @@ class PlanoCompraView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
         return Response(resultado, status=status.HTTP_201_CREATED)
+
+
+class PlanoAssinantesView(APIView):
+    """GET — assinantes do plano de saladas da loja (dono/equipe)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, store_slug):
+        from apps.core.permissions import user_can_access_store
+        from apps.stores.services.assinantes_do_plano import listar
+
+        store = get_active_store(store_slug)
+        if not user_can_access_store(request.user, store):
+            return Response({'error': 'Sem permissão para esta loja.'}, status=403)
+        return Response(listar(store, request.query_params.get('filtro') or 'ativos'))
+
+
+class PlanoAssinanteAjusteView(APIView):
+    """POST {acao: estender|creditar|cancelar, dias|saladas, motivo}."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, store_slug, plano_id):
+        from apps.core.permissions import user_can_access_store
+        from apps.stores.services.assinantes_do_plano import AjusteInvalido, ajustar
+
+        store = get_active_store(store_slug)
+        if not user_can_access_store(request.user, store):
+            return Response({'error': 'Sem permissão para esta loja.'}, status=403)
+        try:
+            plano = ajustar(plano_id, store, str(request.data.get('acao') or ''), request.data, request.user)
+        except LookupError:
+            return Response({'error': 'Plano não encontrado.'}, status=404)
+        except AjusteInvalido as e:
+            return Response({'error': str(e)}, status=400)
+        return Response(plano)

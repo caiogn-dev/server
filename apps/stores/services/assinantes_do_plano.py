@@ -1,0 +1,159 @@
+"""Assinantes do plano de saladas, vistos e ajustados pelo lojista.
+
+Lista quem assinou (com o que falta e quando vence) e faz as três ações que
+antes eram feitas no shell de produção: estender a validade, creditar saladas
+e cancelar. Toda ação fica gravada em `plano.ajustes` com autor e motivo.
+"""
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+
+VENCENDO_DIAS = 5
+MAX_DIAS = 90
+MAX_SALADAS = 60
+
+
+class AjusteInvalido(ValueError):
+    pass
+
+
+def _entregas_restantes(plano) -> int:
+    from apps.stores.models.cashback import StoreDeliveryCoupon
+    c = StoreDeliveryCoupon.objects.filter(store=plano.store, source_ref=plano.source_ref).first()
+    return int(c.remaining) if c else 0
+
+
+def _status_visivel(plano, agora) -> str:
+    if plano.status == plano.Status.ATIVO and plano.expires_at and plano.expires_at <= agora:
+        return 'vencido'
+    return plano.status
+
+
+def serializar(plano, agora=None) -> dict:
+    agora = agora or timezone.now()
+    usos = sorted(plano.usos.all(), key=lambda u: u.created_at, reverse=True)
+    return {
+        'id': str(plano.id),
+        'nome': plano.payer_name or '',
+        'phone': plano.phone,
+        'plano': f'{plano.tamanho_nome or plano.tamanho} {plano.faixa_nome or plano.faixa}'.strip(),
+        'tamanho': plano.tamanho,
+        'faixa': plano.faixa,
+        'sabores': list(plano.sabores or []),
+        'saladas': plano.saladas,
+        'restantes': plano.restantes,
+        'premium_restantes': plano.premium_restantes,
+        'entregas': plano.entregas,
+        'entregas_restantes': _entregas_restantes(plano),
+        'valor': str(plano.valor),
+        'status': _status_visivel(plano, agora),
+        'pago_em': plano.paid_at.isoformat() if plano.paid_at else None,
+        'vence_em': plano.expires_at.isoformat() if plano.expires_at else None,
+        'criado_em': plano.created_at.isoformat(),
+        'usos': [
+            {
+                'pedido': u.order.order_number if u.order_id else None,
+                'pedido_id': str(u.order_id) if u.order_id else None,
+                'quantidade': u.quantidade,
+                'devolvido': u.devolvido,
+                'em': u.created_at.isoformat(),
+            }
+            for u in usos[:20]
+        ],
+        'ajustes': list(plano.ajustes or []),
+    }
+
+
+def listar(store, filtro: str = 'ativos') -> dict:
+    from apps.stores.models import StoreSaladPlan
+
+    agora = timezone.now()
+    base = StoreSaladPlan.objects.filter(store=store).prefetch_related('usos__order')
+    S = StoreSaladPlan.Status
+    ativos = base.filter(status=S.ATIVO, expires_at__gt=agora)
+    filtros = {
+        'ativos': ativos,
+        'vencendo': ativos.filter(expires_at__lte=agora + timedelta(days=VENCENDO_DIAS)),
+        'vencidos': base.filter(status=S.ATIVO, expires_at__lte=agora),
+        'pendentes': base.filter(status=S.PENDENTE),
+        'cancelados': base.filter(status=S.CANCELADO),
+    }
+    qs = filtros.get(filtro, ativos)
+    lista = list(ativos)
+    resumo = {
+        'ativos': len(lista),
+        'saladas_a_entregar': sum(p.restantes for p in lista),
+        'vencendo': sum(1 for p in lista if p.expires_at <= agora + timedelta(days=VENCENDO_DIAS)),
+        'vendido_no_mes': str(sum(
+            (p.valor for p in base.filter(
+                status__in=[S.ATIVO, S.CANCELADO],
+                paid_at__gte=agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0),
+            )),
+            start=0,
+        )),
+    }
+    return {'resumo': resumo, 'assinantes': [serializar(p, agora) for p in qs.order_by('expires_at', 'created_at')]}
+
+
+def _inteiro(valor, nome, maximo) -> int:
+    try:
+        n = int(valor)
+    except (TypeError, ValueError):
+        raise AjusteInvalido(f'{nome} inválido.')
+    if n <= 0 or n > maximo:
+        raise AjusteInvalido(f'{nome} precisa ficar entre 1 e {maximo}.')
+    return n
+
+
+def ajustar(plano_id, store, acao: str, dados: dict, autor) -> dict:
+    from apps.stores.models import StoreSaladPlan
+    from apps.stores.models.cashback import StoreDeliveryCoupon
+
+    motivo = str(dados.get('motivo') or '').strip()
+    if not motivo:
+        raise AjusteInvalido('Diga o motivo.')
+
+    with transaction.atomic():
+        plano = StoreSaladPlan.objects.select_for_update().filter(id=plano_id, store=store).first()
+        if plano is None:
+            raise LookupError
+        if plano.status != StoreSaladPlan.Status.ATIVO:
+            raise AjusteInvalido('Só dá para ajustar plano pago e ativo.')
+
+        cupom = StoreDeliveryCoupon.objects.select_for_update().filter(
+            store=store, source_ref=plano.source_ref,
+        ).first()
+        agora = timezone.now()
+        registro = {'acao': acao, 'motivo': motivo, 'autor': getattr(autor, 'username', '') or str(autor),
+                    'em': agora.isoformat()}
+
+        if acao == 'estender':
+            dias = _inteiro(dados.get('dias'), 'Dias', MAX_DIAS)
+            # Plano já vencido volta a contar de hoje; senão soma à validade.
+            base = plano.expires_at if plano.expires_at and plano.expires_at > agora else agora
+            plano.expires_at = base + timedelta(days=dias)
+            plano.save(update_fields=['expires_at'])
+            if cupom:
+                cupom.expires_at = plano.expires_at
+                cupom.save(update_fields=['expires_at'])
+            registro['dias'] = dias
+        elif acao == 'creditar':
+            qtd = _inteiro(dados.get('saladas'), 'Saladas', MAX_SALADAS)
+            plano.restantes += qtd
+            plano.save(update_fields=['restantes'])
+            registro['saladas'] = qtd
+        elif acao == 'cancelar':
+            plano.status = StoreSaladPlan.Status.CANCELADO
+            registro['restantes'] = plano.restantes
+            plano.save(update_fields=['status'])
+            if cupom and cupom.remaining:
+                registro['entregas'] = cupom.remaining
+                cupom.remaining = 0
+                cupom.save(update_fields=['remaining'])
+        else:
+            raise AjusteInvalido('Ação desconhecida.')
+
+        plano.ajustes = [*(plano.ajustes or []), registro]
+        plano.save(update_fields=['ajustes'])
+    return serializar(plano)
