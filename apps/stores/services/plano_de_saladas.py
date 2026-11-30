@@ -176,9 +176,14 @@ class PlanoDeSaladas:
     @staticmethod
     def comprar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
                 payer_name: str = '', payer_email: str = '', previa: bool = False,
-                pagamento: str = 'pix', bandeira: str = '') -> dict:
+                pagamento: str = 'pix', bandeira: str = '', payment=None) -> dict:
         from apps.stores.services.checkout_service import CheckoutService
 
+        if pagamento in ('cartao', 'vale'):
+            return PlanoDeSaladas._comprar_online(
+                store, phone, tamanho_id, faixa_id, sabores, payer_name, pagamento,
+                payment if isinstance(payment, dict) else {}, previa,
+            )
         if pagamento == 'maquininha':
             return PlanoDeSaladas._comprar_na_maquininha(
                 store, phone, tamanho_id, faixa_id, sabores, payer_name, bandeira, previa,
@@ -234,25 +239,87 @@ class PlanoDeSaladas:
                 store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
                 previa=previa, forma_pagamento='maquininha', bandeira=canonica,
             )
-            plano = StoreSaladPlan.objects.get(id=reserva['plano_id'])
-            valor = reserva['valor']
-            order = StoreOrder.objects.create(
-                store=store, total=valor, subtotal=valor,
-                status=StoreOrder.OrderStatus.PENDING,
-                payment_status=StoreOrder.PaymentStatus.PENDING,
-                payment_method='card_on_delivery' if canonica == 'cartao' else 'voucher_on_delivery',
-                customer_name=plano.payer_name or 'Cliente', customer_phone=plano.phone,
-                delivery_method=StoreOrder.DeliveryMethod.DIGITAL,
-                source='plano',
-                metadata={'origem': 'plano_de_saladas', 'plano_id': str(plano.id),
-                          'maquininha': True, 'bandeira': canonica},
-            )
-            StoreOrderItem.objects.create(
-                order=order, product=None, product_name=PlanoDeSaladas._nome_da_venda(plano),
-                unit_price=valor, quantity=1, subtotal=valor,
+            PlanoDeSaladas._venda_pendente(
+                StoreSaladPlan.objects.get(id=reserva['plano_id']),
+                'card_on_delivery' if canonica == 'cartao' else 'voucher_on_delivery',
+                {'maquininha': True, 'bandeira': canonica},
             )
         return {'maquininha': True, 'bandeira': canonica,
                 'plano': PlanoDeSaladas._resumo_da_cotacao(reserva)}
+
+    @staticmethod
+    def _venda_pendente(plano, metodo, extra=None, acrescimo=Decimal('0.00')):
+        """A venda do plano, ainda por pagar. É ela que o checkout cobra
+        (cartão/vale exigem pedido) e é ela virar paga que ativa o plano."""
+        from apps.stores.models import StoreOrder, StoreOrderItem
+
+        valor = plano.valor
+        order = StoreOrder.objects.create(
+            store=plano.store, subtotal=valor, voucher_fee=acrescimo, total=valor + acrescimo,
+            status=StoreOrder.OrderStatus.PENDING,
+            payment_status=StoreOrder.PaymentStatus.PENDING,
+            payment_method=metodo,
+            customer_name=plano.payer_name or 'Cliente', customer_phone=plano.phone,
+            delivery_method=StoreOrder.DeliveryMethod.DIGITAL,
+            source='plano',
+            metadata={'origem': 'plano_de_saladas', 'plano_id': str(plano.id),
+                      'pago_pela_venda': True, **(extra or {})},
+        )
+        StoreOrderItem.objects.create(
+            order=order, product=None, product_name=PlanoDeSaladas._nome_da_venda(plano),
+            unit_price=valor, quantity=1, subtotal=valor,
+        )
+        return order
+
+    @staticmethod
+    def _comprar_online(store, phone, tamanho_id, faixa_id, sabores, payer_name,
+                        pagamento, payment, previa) -> dict:
+        """Cartão (Mercado Pago) ou vale (Pagar.me/Cielo) pelo MESMO caminho do checkout.
+
+        Vale leva o acréscimo que a loja cobra no vale do cardápio. Recusado:
+        plano e venda cancelados na hora — nada fica pendurado em Pendentes.
+        """
+        from apps.stores.models import StoreOrder, StoreSaladPlan
+        from apps.stores.services.acrescimo_do_vale import acrescimo_do_vale
+        from apps.stores.services.checkout_service import CheckoutService
+
+        metodo = 'credit_card' if pagamento == 'cartao' else 'voucher'
+        bandeira = str(payment.get('brand') or payment.get('payment_method_id') or '')[:40]
+        with transaction.atomic():
+            reserva = PlanoDeSaladas.reservar(
+                store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
+                previa=previa, forma_pagamento=pagamento, bandeira=bandeira,
+            )
+            plano = StoreSaladPlan.objects.get(id=reserva['plano_id'])
+            order = PlanoDeSaladas._venda_pendente(
+                plano, metodo, {'bandeira': bandeira},
+                acrescimo=acrescimo_do_vale(store, plano.valor, metodo),
+            )
+
+        resultado = CheckoutService.create_payment(
+            order=order, payment_method=metodo, payment_data=payment,
+            amount=order.total, store=store,
+            description=f'Plano {plano.tamanho_nome} {plano.faixa_nome} · {store.name}',
+        ) or {}
+        order.refresh_from_db()
+        plano.refresh_from_db()
+        aprovado = order.payment_status == StoreOrder.PaymentStatus.PAID
+        if not aprovado and not resultado.get('success'):
+            with transaction.atomic():
+                StoreSaladPlan.objects.filter(
+                    id=plano.id, status=StoreSaladPlan.Status.PENDENTE,
+                ).update(status=StoreSaladPlan.Status.CANCELADO)
+                order.status = StoreOrder.OrderStatus.CANCELLED
+                order.save(update_fields=['status', 'updated_at'])
+        return {
+            'pagamento': pagamento,
+            'aprovado': aprovado,
+            'status': 'approved' if aprovado else (resultado.get('status') or 'rejected'),
+            'erro': '' if aprovado or resultado.get('success')
+                    else (resultado.get('error') or 'Pagamento não aprovado.'),
+            'total': str(order.total),
+            'plano': PlanoDeSaladas._resumo_da_cotacao(reserva),
+        }
 
     @staticmethod
     def _nome_da_venda(plano) -> str:
@@ -337,6 +404,14 @@ class PlanoDeSaladas:
                 return False
             PlanoDeSaladas._ativar(plano, order.paid_at)
         logger.info('plano: %s ativado pela venda %s (%s)', plano, order.order_number, plano.bandeira)
+        if not (order.metadata or {}).get('maquininha'):
+            # Online: o aviso "Plano vendido" esperou a aprovação. Sai agora.
+            from apps.stores.models import StoreOrder
+            from apps.stores.tasks import notify_new_order_push
+            meta = {**(order.metadata or {}), 'aviso_liberado': True}
+            StoreOrder.objects.filter(id=order.id).update(metadata=meta)
+            order_id = str(order.id)
+            transaction.on_commit(lambda: notify_new_order_push.delay(order_id))
         return True
 
     @staticmethod

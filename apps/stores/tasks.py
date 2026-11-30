@@ -153,6 +153,12 @@ def notify_new_order_push(self, order_id: str):
 
         store = order.store
 
+        # Plano no cartão/vale online: a venda nasce pendente e pode ser recusada.
+        # O aviso sai quando o plano ativa (PlanoDeSaladas.ativar_pela_venda).
+        meta = order.metadata or {}
+        if meta.get('pago_pela_venda') and not meta.get('maquininha') and not meta.get('aviso_liberado'):
+            return
+
         # Collect all users that should receive the notification
         recipients = set()
         if store.owner:

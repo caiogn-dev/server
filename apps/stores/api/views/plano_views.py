@@ -119,15 +119,18 @@ class PlanoCompraView(APIView):
                 previa=_previa(request),
                 pagamento=(request.data.get('pagamento') or 'pix').strip(),
                 bandeira=(request.data.get('bandeira') or '').strip(),
+                payment=request.data.get('payment') if isinstance(request.data.get('payment'), dict) else {},
             )
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
         except Exception:
             logger.exception('plano: falha ao gerar cobrança em %s', store.slug)
             return Response(
-                {'error': 'Não foi possível gerar o Pix agora. Tente de novo em instantes.'},
+                {'error': 'Não foi possível concluir o pagamento agora. Tente de novo em instantes.'},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
+        if resultado.get('pagamento') in ('cartao', 'vale') and resultado.get('erro'):
+            return Response({**resultado, 'error': resultado['erro']}, status=status.HTTP_402_PAYMENT_REQUIRED)
         return Response(resultado, status=status.HTTP_201_CREATED)
 
 

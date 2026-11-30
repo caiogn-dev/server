@@ -267,6 +267,10 @@ class CashbackService:
             return None
         if getattr(order, 'payment_status', None) != 'paid':
             return None
+        # Venda do plano de saladas não é compra de comida: no Pix já não
+        # gerava cashback; no cartão (30/11) passaria a gerar por este caminho.
+        if getattr(order, 'source', '') == 'plano':
+            return None
         base = CashbackService._base_de_bonus(order)
         valor = base * CashbackService.percent(store) / Decimal('100')
         return CashbackService._creditar(
