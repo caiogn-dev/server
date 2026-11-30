@@ -350,3 +350,16 @@ def conferir_endereco_ao_criar_pedido(sender, instance, created, **kwargs):
                            instance.id, exc)
 
     transaction.on_commit(_enfileirar)
+
+
+@receiver(post_save, sender='stores.StoreOrder')
+def ativar_plano_quando_a_venda_e_paga(sender, instance, update_fields, **kwargs):
+    """Venda do plano (maquininha) paga → plano ativo. Idempotente no serviço."""
+    if getattr(instance, 'source', '') != 'plano' or instance.payment_status != 'paid':
+        return
+    if update_fields is not None and 'payment_status' not in update_fields:
+        return
+    if not (instance.metadata or {}).get('maquininha'):
+        return  # Pix ativa no webhook, antes de a venda nascer paga.
+    from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+    PlanoDeSaladas.ativar_pela_venda(instance)

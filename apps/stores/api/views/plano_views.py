@@ -65,6 +65,7 @@ def _vitrine(store, previa: bool = False) -> dict:
         ],
         'faixas': faixas,
         'chamada': str((store.metadata or {}).get('planos_chamada') or ''),
+        'maquininha': cfg['maquininha'],
     }
 
 
@@ -116,6 +117,8 @@ class PlanoCompraView(APIView):
                 payer_name=(request.data.get('name') or '').strip(),
                 payer_email=(request.data.get('email') or '').strip(),
                 previa=_previa(request),
+                pagamento=(request.data.get('pagamento') or 'pix').strip(),
+                bandeira=(request.data.get('bandeira') or '').strip(),
             )
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

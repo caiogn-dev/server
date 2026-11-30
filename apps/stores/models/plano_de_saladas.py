@@ -39,6 +39,10 @@ class StoreSaladPlan(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDENTE)
     source_ref = models.CharField(max_length=100, db_index=True)
     payer_name = models.CharField(max_length=120, blank=True, default='')
+    # 30/11: 'pix' (ativa no webhook) ou 'maquininha' (a loja leva a máquina e
+    # confirma no painel). `bandeira`: 'cartao' ou o nome do vale (Alelo, LeCard…).
+    forma_pagamento = models.CharField(max_length=20, blank=True, default='pix')
+    bandeira = models.CharField(max_length=40, blank=True, default='')
     paid_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
     # Ações do lojista no painel (estender, creditar, cancelar): quem, quando,

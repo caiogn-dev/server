@@ -108,6 +108,15 @@ def texto_do_aviso_de_pedido(order) -> tuple[str, str, str]:
     if getattr(order, 'source', '') == 'plano':
         item = order.items.first()
         descricao = item.product_name if item else 'Plano de saladas'
+        meta = order.metadata or {}
+        if meta.get('maquininha') and order.payment_status != 'paid':
+            bandeira = 'cartão' if meta.get('bandeira') == 'cartao' else meta.get('bandeira', '')
+            return (
+                f"🥗 Plano na maquininha — {nome}",
+                f"{nome} quer assinar: {descricao} (R$ {order.total:.2f}). "
+                f"Levar a maquininha · {bandeira}. Confirme o pagamento em Assinantes.",
+                '/assinantes',
+            )
         return (
             f"🥗 Plano vendido — {nome}",
             f"{nome} assinou: {descricao} (R$ {order.total:.2f}). "

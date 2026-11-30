@@ -65,7 +65,24 @@ class PlanoDeSaladas:
             'ativo': bool(bruto.get('ativo')) or na_previa,
             'tamanhos': [t for t in (bruto.get('tamanhos') or []) if visivel(t)],
             'faixas': [f for f in (bruto.get('faixas') or []) if visivel(f)],
+            'maquininha': PlanoDeSaladas._maquininha(bruto),
         }
+
+    @staticmethod
+    def _maquininha(bruto):
+        """Bandeiras que a loja cobra levando a maquininha, ou None se não leva.
+
+        Config da loja (`planos_de_saladas.maquininha`): {'cartao': bool,
+        'vales': ['Alelo', 'LeCard', …]}. Nada fixo aqui: cada loja diz o que aceita.
+        """
+        m = bruto.get('maquininha')
+        if not isinstance(m, dict):
+            return None
+        vales = [str(v).strip() for v in (m.get('vales') or []) if str(v).strip()]
+        cartao = bool(m.get('cartao'))
+        if not cartao and not vales:
+            return None
+        return {'cartao': cartao, 'vales': vales}
 
     @staticmethod
     def _tamanho(cfg, tamanho_id):
@@ -132,7 +149,8 @@ class PlanoDeSaladas:
 
     @staticmethod
     def reservar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
-                 payer_name: str = '', previa: bool = False) -> dict:
+                 payer_name: str = '', previa: bool = False,
+                 forma_pagamento: str = 'pix', bandeira: str = '') -> dict:
         """Cria o plano PENDENTE e a referência da cobrança. Sem crédito ainda."""
         from apps.core.utils import normalize_phone_number
         from apps.stores.models import StoreSaladPlan
@@ -151,13 +169,22 @@ class PlanoDeSaladas:
             saladas=cotacao['saladas'], entregas=cotacao['entregas'],
             dias=cotacao['dias'], premium_restantes=cotacao['premium_limite'],
             source_ref=referencia, payer_name=(payer_name or '')[:120],
+            forma_pagamento=forma_pagamento, bandeira=(bandeira or '')[:40],
         )
         return {**cotacao, 'referencia': referencia, 'plano_id': str(plano.id)}
 
     @staticmethod
     def comprar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
-                payer_name: str = '', payer_email: str = '', previa: bool = False) -> dict:
+                payer_name: str = '', payer_email: str = '', previa: bool = False,
+                pagamento: str = 'pix', bandeira: str = '') -> dict:
         from apps.stores.services.checkout_service import CheckoutService
+
+        if pagamento == 'maquininha':
+            return PlanoDeSaladas._comprar_na_maquininha(
+                store, phone, tamanho_id, faixa_id, sabores, payer_name, bandeira, previa,
+            )
+        if pagamento not in ('', 'pix'):
+            raise ValueError('Forma de pagamento indisponível para o plano.')
 
         reserva = PlanoDeSaladas.reservar(
             store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name, previa=previa,
@@ -177,6 +204,62 @@ class PlanoDeSaladas:
         return resultado
 
     @staticmethod
+    def _bandeira_aceita(store, bandeira, previa=False):
+        """('cartao' | nome canônico do vale) ou ValueError."""
+        m = PlanoDeSaladas.config(store, previa=previa)['maquininha']
+        if not m:
+            raise ValueError('Esta loja não leva a maquininha para o plano.')
+        pedida = (bandeira or '').strip()
+        if pedida.lower() == 'cartao' and m['cartao']:
+            return 'cartao'
+        for vale in m['vales']:
+            if vale.lower() == pedida.lower():
+                return vale
+        raise ValueError('Escolha o cartão ou um dos vales aceitos.')
+
+    @staticmethod
+    def _comprar_na_maquininha(store, phone, tamanho_id, faixa_id, sabores,
+                               payer_name, bandeira, previa) -> dict:
+        """Plano PENDENTE + venda pendente: a loja leva a máquina e confirma.
+
+        A venda nasce agora porque é por ela que a loja é avisada ("Plano
+        vendido · levar a maquininha") e é ela que vira paga — o signal de
+        pedido pago ativa o plano.
+        """
+        from apps.stores.models import StoreOrder, StoreOrderItem, StoreSaladPlan
+
+        canonica = PlanoDeSaladas._bandeira_aceita(store, bandeira, previa=previa)
+        with transaction.atomic():
+            reserva = PlanoDeSaladas.reservar(
+                store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
+                previa=previa, forma_pagamento='maquininha', bandeira=canonica,
+            )
+            plano = StoreSaladPlan.objects.get(id=reserva['plano_id'])
+            valor = reserva['valor']
+            order = StoreOrder.objects.create(
+                store=store, total=valor, subtotal=valor,
+                status=StoreOrder.OrderStatus.PENDING,
+                payment_status=StoreOrder.PaymentStatus.PENDING,
+                payment_method='card_on_delivery' if canonica == 'cartao' else 'voucher_on_delivery',
+                customer_name=plano.payer_name or 'Cliente', customer_phone=plano.phone,
+                delivery_method=StoreOrder.DeliveryMethod.DIGITAL,
+                source='plano',
+                metadata={'origem': 'plano_de_saladas', 'plano_id': str(plano.id),
+                          'maquininha': True, 'bandeira': canonica},
+            )
+            StoreOrderItem.objects.create(
+                order=order, product=None, product_name=PlanoDeSaladas._nome_da_venda(plano),
+                unit_price=valor, quantity=1, subtotal=valor,
+            )
+        return {'maquininha': True, 'bandeira': canonica,
+                'plano': PlanoDeSaladas._resumo_da_cotacao(reserva)}
+
+    @staticmethod
+    def _nome_da_venda(plano) -> str:
+        return (f'Plano {plano.tamanho_nome} {plano.faixa_nome} · '
+                f'{plano.saladas} saladas + {plano.entregas} entregas')
+
+    @staticmethod
     def _resumo_da_cotacao(c) -> dict:
         return {
             'tamanho': c['tamanho'], 'tamanho_nome': c['tamanho_nome'],
@@ -194,7 +277,7 @@ class PlanoDeSaladas:
 
         Idempotente: só ativa plano PENDENTE, travado por select_for_update.
         """
-        from apps.stores.models import StoreDeliveryCoupon, StoreSaladPlan
+        from apps.stores.models import StoreSaladPlan
 
         with transaction.atomic():
             plano = (
@@ -208,26 +291,53 @@ class PlanoDeSaladas:
                 return store_payment.order
             if plano.status != StoreSaladPlan.Status.PENDENTE:
                 return store_payment.order
-
-            agora = timezone.now()
-            plano.status = StoreSaladPlan.Status.ATIVO
-            plano.paid_at = store_payment.paid_at or agora
-            plano.expires_at = agora + timedelta(days=plano.dias or 30)
-            plano.restantes = plano.saladas
-            plano.save(update_fields=['status', 'paid_at', 'expires_at', 'restantes'])
-
-            if plano.entregas > 0:
-                try:
-                    with transaction.atomic():
-                        StoreDeliveryCoupon.objects.create(
-                            store=plano.store, phone=plano.phone,
-                            remaining=plano.entregas, granted=plano.entregas,
-                            expires_at=plano.expires_at, source_ref=plano.source_ref,
-                        )
-                except IntegrityError:
-                    pass
+            PlanoDeSaladas._ativar(plano, store_payment.paid_at)
 
         return PlanoDeSaladas._venda(store_payment, plano)
+
+    @staticmethod
+    def _ativar(plano, pago_em=None):
+        """PENDENTE → ATIVO: saladas, validade e entregas. Chamar com o plano travado."""
+        from apps.stores.models import StoreDeliveryCoupon, StoreSaladPlan
+
+        agora = timezone.now()
+        plano.status = StoreSaladPlan.Status.ATIVO
+        plano.paid_at = pago_em or agora
+        plano.expires_at = agora + timedelta(days=plano.dias or 30)
+        plano.restantes = plano.saladas
+        plano.save(update_fields=['status', 'paid_at', 'expires_at', 'restantes'])
+
+        if plano.entregas > 0:
+            try:
+                with transaction.atomic():
+                    StoreDeliveryCoupon.objects.create(
+                        store=plano.store, phone=plano.phone,
+                        remaining=plano.entregas, granted=plano.entregas,
+                        expires_at=plano.expires_at, source_ref=plano.source_ref,
+                    )
+            except IntegrityError:
+                pass
+
+    @staticmethod
+    def ativar_pela_venda(order) -> bool:
+        """Venda do plano (maquininha) marcada como paga → ativa o plano. Idempotente.
+
+        Chamado pelo signal de pedido pago: qualquer caminho que marque a venda
+        como paga (painel, baixa manual) ativa uma vez só.
+        """
+        from apps.stores.models import StoreSaladPlan
+
+        plano_id = (order.metadata or {}).get('plano_id')
+        if getattr(order, 'source', '') != 'plano' or not plano_id:
+            return False
+        with transaction.atomic():
+            plano = (StoreSaladPlan.objects.select_for_update()
+                     .filter(id=plano_id, store_id=order.store_id).first())
+            if plano is None or plano.status != StoreSaladPlan.Status.PENDENTE:
+                return False
+            PlanoDeSaladas._ativar(plano, order.paid_at)
+        logger.info('plano: %s ativado pela venda %s (%s)', plano, order.order_number, plano.bandeira)
+        return True
 
     @staticmethod
     def _venda(store_payment, plano):
@@ -258,10 +368,7 @@ class PlanoDeSaladas:
         )
         StoreOrderItem.objects.create(
             order=order, product=None,
-            product_name=(
-                f'Plano {plano.tamanho_nome} {plano.faixa_nome} · '
-                f'{plano.saladas} saladas + {plano.entregas} entregas'
-            ),
+            product_name=PlanoDeSaladas._nome_da_venda(plano),
             unit_price=store_payment.amount, quantity=1, subtotal=store_payment.amount,
         )
         store_payment.order = order

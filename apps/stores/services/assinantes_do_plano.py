@@ -62,6 +62,8 @@ def serializar(plano, agora=None) -> dict:
             for u in usos[:20]
         ],
         'ajustes': list(plano.ajustes or []),
+        'forma_pagamento': plano.forma_pagamento or 'pix',
+        'bandeira': plano.bandeira or '',
     }
 
 
@@ -110,6 +112,9 @@ def ajustar(plano_id, store, acao: str, dados: dict, autor) -> dict:
     from apps.stores.models import StoreSaladPlan
     from apps.stores.models.cashback import StoreDeliveryCoupon
 
+    if acao == 'confirmar_pagamento':
+        return _confirmar_pagamento(plano_id, store, autor)
+
     motivo = str(dados.get('motivo') or '').strip()
     if not motivo:
         raise AjusteInvalido('Diga o motivo.')
@@ -156,4 +161,35 @@ def ajustar(plano_id, store, acao: str, dados: dict, autor) -> dict:
 
         plano.ajustes = [*(plano.ajustes or []), registro]
         plano.save(update_fields=['ajustes'])
+    return serializar(plano)
+
+
+def _confirmar_pagamento(plano_id, store, autor) -> dict:
+    """A loja passou a maquininha: a venda vira paga e o signal ativa o plano.
+
+    Só para plano PENDENTE da maquininha — o Pix se confirma sozinho no webhook.
+    """
+    from apps.stores.models import StoreOrder, StoreSaladPlan
+
+    with transaction.atomic():
+        plano = StoreSaladPlan.objects.select_for_update().filter(id=plano_id, store=store).first()
+        if plano is None:
+            raise LookupError
+        if plano.status != StoreSaladPlan.Status.PENDENTE or plano.forma_pagamento != 'maquininha':
+            raise AjusteInvalido('Só dá para confirmar plano pendente da maquininha.')
+        venda = (StoreOrder.objects.select_for_update()
+                 .filter(store=store, source='plano', metadata__plano_id=str(plano.id)).first())
+        if venda is None:
+            raise AjusteInvalido('Venda do plano não encontrada.')
+        agora = timezone.now()
+        plano.ajustes = [*(plano.ajustes or []), {
+            'acao': 'confirmar_pagamento', 'motivo': f'Pago na maquininha ({plano.bandeira})',
+            'autor': getattr(autor, 'username', '') or str(autor), 'em': agora.isoformat(),
+        }]
+        plano.save(update_fields=['ajustes'])
+        venda.payment_status = StoreOrder.PaymentStatus.PAID
+        venda.status = StoreOrder.OrderStatus.CONFIRMED
+        venda.paid_at = agora
+        venda.save(update_fields=['payment_status', 'status', 'paid_at', 'updated_at'])
+    plano.refresh_from_db()
     return serializar(plano)
