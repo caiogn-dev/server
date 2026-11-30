@@ -479,9 +479,13 @@ class StoreCatalogView(APIView):
         # Single query for all active products — evaluated once, grouped in Python
         from django.db.models import Avg, Count, Q
 
+        from apps.stores.services.regras_de_venda import filtro_no_prazo
+
         _public_reviews = Q(review_items__review__is_public=True)
         all_products = list(
             StoreProduct.objects.filter(store=store, status='active')
+            # "Disponível até": vencido sai do cardápio sozinho (cache de 5 min).
+            .filter(filtro_no_prazo(timezone.localtime()))
             .select_related('category', 'product_type')
             .prefetch_related('variants')
             .annotate(

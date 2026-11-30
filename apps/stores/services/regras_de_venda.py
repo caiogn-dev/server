@@ -12,6 +12,8 @@ Formato em `StoreProduct.regras_de_venda` (tudo opcional; {} = sem regra):
         'so_retirada': True,
         'so_hoje': True,               # só pedido para hoje (sobra do dia em promoção)
         'minimo': 10, 'maximo': 50,    # unidades do item por pedido
+        'ate_dia': '2026-12-24',       # último dia no cardápio (inclusive); depois some sozinho
+        'aviso': 'Só até domingo!',    # selo do produto na vitrine (até 80)
     }
 
 A vitrine recebe as regras e desenha o aviso (o catálogo dela é cacheado, não
@@ -21,12 +23,14 @@ bot, `erros_do_carrinho()` para o checkout.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Iterable
 
 from django.db.models import Q
 
 HORA = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
+DIA = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+AVISO_MAX = 80
 DIAS = ['segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo']
 
 
@@ -73,11 +77,40 @@ def normalizar(dados) -> dict:
         limpo['maximo'] = maximo
     if minimo and maximo and minimo > maximo:
         raise RegraInvalida('A quantidade mínima não pode passar da máxima.')
+
+    ate_dia = str(dados.get('ate_dia') or '').strip()
+    if ate_dia:
+        try:
+            if not DIA.match(ate_dia):
+                raise ValueError
+            date.fromisoformat(ate_dia)
+        except ValueError:
+            raise RegraInvalida('Data de "disponível até" inválida.')
+        limpo['ate_dia'] = ate_dia
+
+    aviso = str(dados.get('aviso') or '').strip()
+    if len(aviso) > AVISO_MAX:
+        raise RegraInvalida(f'O aviso cabe em até {AVISO_MAX} letras.')
+    if aviso:
+        limpo['aviso'] = aviso
     return limpo
+
+
+def _dd_mm(iso: str) -> str:
+    return f'{iso[8:10]}/{iso[5:7]}'
+
+
+def filtro_no_prazo(agora: datetime) -> Q:
+    """Produto cujo `ate_dia` ainda não passou (ISO compara certo como texto)."""
+    hoje = agora.date().isoformat()
+    return Q(regras_de_venda__ate_dia__isnull=True) | Q(regras_de_venda__ate_dia__gte=hoje)
 
 
 def vende_agora(regras: dict | None, agora: datetime) -> bool:
     regras = regras or {}
+    ate_dia = regras.get('ate_dia')
+    if ate_dia and agora.date().isoformat() > ate_dia:
+        return False
     dias = regras.get('dias')
     if dias and agora.weekday() not in dias:
         return False
@@ -103,7 +136,7 @@ def filtro_vende_agora(agora: datetime) -> Q:
     na_hora = Q(regras_de_venda__de__isnull=True) | Q(
         regras_de_venda__de__lte=hhmm, regras_de_venda__ate__gt=hhmm,
     )
-    return no_dia & na_hora
+    return no_dia & na_hora & filtro_no_prazo(agora)
 
 
 def quando_vende(regras: dict | None) -> str:
@@ -146,6 +179,12 @@ def erros_do_carrinho(itens: Iterable[tuple], metodo: str, agora: datetime, data
         if not regras:
             continue
         nome = produto.name
+        ate_dia = regras.get('ate_dia')
+        if ate_dia and agora.date().isoformat() > ate_dia:
+            erros.append(f'{nome} ficou disponível só até {_dd_mm(ate_dia)}.')
+            continue
+        if ate_dia and data is not None and data.isoformat() > ate_dia:
+            erros.append(f'{nome} vale só para pedidos até {_dd_mm(ate_dia)}.')
         if not vende_agora(regras, agora):
             erros.append(f'{nome} só é vendido {quando_vende(regras)}.')
         if regras.get('so_hoje') and para_outro_dia:
