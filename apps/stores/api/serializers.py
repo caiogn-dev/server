@@ -213,10 +213,30 @@ class StoreSerializer(serializers.ModelSerializer):
         loja = super().create(validated_data)
         return self._guardar_campos_de_metadata(loja, vale, acrescimo, ocasiao)
 
+    @staticmethod
+    def _mesclar_metadata(instance, parcial):
+        """PATCH de metadata MESCLA por cima do banco (não da cópia em memória).
+
+        10+ telas do painel mandavam o metadata inteiro de uma cópia velha e o
+        último a salvar apagava o do outro (auditoria 27/10, varredura 30/11).
+        Cada tela manda só a sua chave; `null` apaga a chave.
+        """
+        from apps.stores.models import Store
+        atual = Store.objects.filter(pk=instance.pk).values_list('metadata', flat=True).first()
+        mesclado = dict(atual if isinstance(atual, dict) else {})
+        for chave, valor in (parcial or {}).items():
+            if valor is None:
+                mesclado.pop(chave, None)
+            else:
+                mesclado[chave] = valor
+        return mesclado
+
     def update(self, instance, validated_data):
         vale = validated_data.pop('vale_por_link_brands', None)
         acrescimo = validated_data.pop('voucher_fee_percent', None)
         ocasiao = validated_data.pop('perguntar_ocasiao', None)
+        if isinstance(validated_data.get('metadata'), dict):
+            validated_data['metadata'] = self._mesclar_metadata(instance, validated_data['metadata'])
         loja = super().update(instance, validated_data)
         return self._guardar_campos_de_metadata(loja, vale, acrescimo, ocasiao)
 
