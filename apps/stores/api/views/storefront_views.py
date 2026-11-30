@@ -1569,6 +1569,13 @@ class StoreCheckoutView(APIView):
                 order.metadata = {**(order.metadata or {}), CHAVE_DO_PEDIDO: ocasiao_escolhida}
                 if 'metadata' not in campos:
                     campos.append('metadata')
+            # Origem da venda (UTM do anúncio guardado pelo site). Lixo vira {}.
+            from apps.stores.services.origem_utm import limpar_utm
+            origem = limpar_utm(request.data.get('utm'))
+            if origem:
+                order.metadata = {**(order.metadata or {}), 'utm': origem}
+                if 'metadata' not in campos:
+                    campos.append('metadata')
             if campos:
                 order.save(update_fields=[*campos, 'updated_at'])
 

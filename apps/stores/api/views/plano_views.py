@@ -120,6 +120,7 @@ class PlanoCompraView(APIView):
                 pagamento=(request.data.get('pagamento') or 'pix').strip(),
                 bandeira=(request.data.get('bandeira') or '').strip(),
                 payment=request.data.get('payment') if isinstance(request.data.get('payment'), dict) else {},
+                utm=request.data.get('utm'),
             )
         except ValueError as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)

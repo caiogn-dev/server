@@ -34,6 +34,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.stores.services.origem_utm import limpar_utm
+
 logger = logging.getLogger(__name__)
 
 PREFIXO = 'plano-'
@@ -150,7 +152,7 @@ class PlanoDeSaladas:
     @staticmethod
     def reservar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
                  payer_name: str = '', previa: bool = False,
-                 forma_pagamento: str = 'pix', bandeira: str = '') -> dict:
+                 forma_pagamento: str = 'pix', bandeira: str = '', utm=None) -> dict:
         """Cria o plano PENDENTE e a referência da cobrança. Sem crédito ainda."""
         from apps.core.utils import normalize_phone_number
         from apps.stores.models import StoreSaladPlan
@@ -170,29 +172,32 @@ class PlanoDeSaladas:
             dias=cotacao['dias'], premium_restantes=cotacao['premium_limite'],
             source_ref=referencia, payer_name=(payer_name or '')[:120],
             forma_pagamento=forma_pagamento, bandeira=(bandeira or '')[:40],
+            utm=limpar_utm(utm),
         )
         return {**cotacao, 'referencia': referencia, 'plano_id': str(plano.id)}
 
     @staticmethod
     def comprar(store, phone: str, tamanho_id: str, faixa_id: str, sabores,
                 payer_name: str = '', payer_email: str = '', previa: bool = False,
-                pagamento: str = 'pix', bandeira: str = '', payment=None) -> dict:
+                pagamento: str = 'pix', bandeira: str = '', payment=None, utm=None) -> dict:
         from apps.stores.services.checkout_service import CheckoutService
 
         if pagamento in ('cartao', 'vale'):
             return PlanoDeSaladas._comprar_online(
                 store, phone, tamanho_id, faixa_id, sabores, payer_name, pagamento,
-                payment if isinstance(payment, dict) else {}, previa,
+                payment if isinstance(payment, dict) else {}, previa, utm=utm,
             )
         if pagamento == 'maquininha':
             return PlanoDeSaladas._comprar_na_maquininha(
                 store, phone, tamanho_id, faixa_id, sabores, payer_name, bandeira, previa,
+                utm=utm,
             )
         if pagamento not in ('', 'pix'):
             raise ValueError('Forma de pagamento indisponível para o plano.')
 
         reserva = PlanoDeSaladas.reservar(
             store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name, previa=previa,
+            utm=utm,
         )
         payload = {'external_reference': reserva['referencia'],
                    'payer_name': payer_name or 'Cliente'}
@@ -224,7 +229,7 @@ class PlanoDeSaladas:
 
     @staticmethod
     def _comprar_na_maquininha(store, phone, tamanho_id, faixa_id, sabores,
-                               payer_name, bandeira, previa) -> dict:
+                               payer_name, bandeira, previa, utm=None) -> dict:
         """Plano PENDENTE + venda pendente: a loja leva a máquina e confirma.
 
         A venda nasce agora porque é por ela que a loja é avisada ("Plano
@@ -237,7 +242,7 @@ class PlanoDeSaladas:
         with transaction.atomic():
             reserva = PlanoDeSaladas.reservar(
                 store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
-                previa=previa, forma_pagamento='maquininha', bandeira=canonica,
+                previa=previa, forma_pagamento='maquininha', bandeira=canonica, utm=utm,
             )
             PlanoDeSaladas._venda_pendente(
                 StoreSaladPlan.objects.get(id=reserva['plano_id']),
@@ -263,7 +268,8 @@ class PlanoDeSaladas:
             delivery_method=StoreOrder.DeliveryMethod.DIGITAL,
             source='plano',
             metadata={'origem': 'plano_de_saladas', 'plano_id': str(plano.id),
-                      'pago_pela_venda': True, **(extra or {})},
+                      'pago_pela_venda': True,
+                      **({'utm': plano.utm} if plano.utm else {}), **(extra or {})},
         )
         StoreOrderItem.objects.create(
             order=order, product=None, product_name=PlanoDeSaladas._nome_da_venda(plano),
@@ -273,7 +279,7 @@ class PlanoDeSaladas:
 
     @staticmethod
     def _comprar_online(store, phone, tamanho_id, faixa_id, sabores, payer_name,
-                        pagamento, payment, previa) -> dict:
+                        pagamento, payment, previa, utm=None) -> dict:
         """Cartão (Mercado Pago) ou vale (Pagar.me/Cielo) pelo MESMO caminho do checkout.
 
         Vale leva o acréscimo que a loja cobra no vale do cardápio. Recusado:
@@ -288,7 +294,7 @@ class PlanoDeSaladas:
         with transaction.atomic():
             reserva = PlanoDeSaladas.reservar(
                 store, phone, tamanho_id, faixa_id, sabores, payer_name=payer_name,
-                previa=previa, forma_pagamento=pagamento, bandeira=bandeira,
+                previa=previa, forma_pagamento=pagamento, bandeira=bandeira, utm=utm,
             )
             plano = StoreSaladPlan.objects.get(id=reserva['plano_id'])
             order = PlanoDeSaladas._venda_pendente(

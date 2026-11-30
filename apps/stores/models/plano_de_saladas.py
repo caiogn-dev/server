@@ -48,6 +48,8 @@ class StoreSaladPlan(models.Model):
     # Ações do lojista no painel (estender, creditar, cancelar): quem, quando,
     # quanto e por quê. Ajuste sem rastro é como crédito some sem ninguém saber.
     ajustes = models.JSONField(default=list, blank=True)
+    # 30/11: de onde veio a compra (UTM do anúncio que o site guardou na visita).
+    utm = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
