@@ -62,3 +62,22 @@ def test_sem_quadro_a_lista_continua_igual(loja):
     _pedido(loja, 'ENTREGUE-ONTEM', 'delivered', dias_atras=1)
     _pedido(loja, 'CANCELADO-HOJE', 'cancelled')
     assert _lista(loja) == {'ENTREGUE-ONTEM', 'CANCELADO-HOJE'}
+
+
+@pytest.mark.django_db
+def test_entregue_hoje_conta_pela_data_da_entrega_nao_da_criacao(loja):
+    """Varredura 30/11: pedido agendado de ontem entregue hoje sumia do quadro;
+    pedido de ontem sem delivered_at (legado) segue pela criação."""
+    agora = timezone.now()
+    p = _pedido(loja, 'CRIADO-ONTEM-ENTREGUE-HOJE', 'delivered', dias_atras=1)
+    StoreOrder.objects.filter(pk=p.pk).update(delivered_at=agora)
+    q = _pedido(loja, 'CRIADO-HOJE-ENTREGUE-ONTEM', 'delivered')
+    StoreOrder.objects.filter(pk=q.pk).update(delivered_at=agora - timedelta(days=1))
+    _pedido(loja, 'LEGADO-HOJE-SEM-DATA', 'delivered')
+
+    api = APIClient()
+    api.force_authenticate(loja.owner)
+    resp = api.get('/api/v1/stores/orders/', {'store': loja.slug, 'quadro': '1'})
+    nums = {o['order_number']: o for o in resp.json()['results']}
+    assert set(nums) == {'CRIADO-ONTEM-ENTREGUE-HOJE', 'LEGADO-HOJE-SEM-DATA'}
+    assert nums['CRIADO-ONTEM-ENTREGUE-HOJE'].get('delivered_at')

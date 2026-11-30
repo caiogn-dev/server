@@ -148,8 +148,12 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         # recentes (~570 KB) e descartava o histórico no navegador — 182 vezes,
         # 85 MB em 7 dias (medido 06/10). `__date` usa o fuso da loja.
         if self.request.query_params.get('quadro') == '1':
+            # "Entregue hoje" pela data da ENTREGA; sem delivered_at (legado),
+            # pela criação (varredura 30/11: agendado de ontem entregue hoje sumia).
+            hoje = timezone.localdate()
+            entregue_hoje = Q(delivered_at__date=hoje) | Q(delivered_at__isnull=True, created_at__date=hoje)
             qs = qs.exclude(status__in=['cancelled', 'refunded', 'failed']).exclude(
-                Q(status__in=['delivered', 'completed']) & ~Q(created_at__date=timezone.localdate())
+                Q(status__in=['delivered', 'completed']) & ~entregue_hoje
             )
 
         payment_method = self.request.query_params.get('payment_method')
