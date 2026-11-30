@@ -8,7 +8,9 @@ F="apps/stores/models/plano_de_saladas.py apps/stores/migrations/0111_plano_ajus
    apps/stores/services/assinantes_do_plano.py apps/stores/services/plano_de_saladas.py
    apps/stores/api/views/plano_views.py apps/stores/urls.py apps/stores/tasks.py apps/stores/signals.py
    apps/stores/services/cashback_service.py apps/stores/api/serializers.py
-   apps/stores/api/views/order_views.py"
+   apps/stores/api/views/order_views.py
+   apps/stores/services/regras_de_venda.py
+   apps/stores/api/views/storefront_views.py"
 for c in pastita_web pastita_celery pastita_celery_beat; do
   for f in $F; do docker cp "$f" "$c:/app/$f"; done
 done
