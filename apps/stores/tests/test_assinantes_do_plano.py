@@ -180,3 +180,69 @@ class TestAcoes:
         r = api.post(url(loja, f'{p.id}/'), {'acao': 'creditar', 'saladas': 5, 'motivo': 'x'},
                      format='json')
         assert r.status_code == 400
+
+
+def _venda_de(loja, plano, pago=False):
+    from apps.stores.models import StoreOrder
+    return StoreOrder.objects.create(
+        store=loja, customer_name='Ana', customer_phone=plano.phone, source='plano',
+        subtotal=plano.valor, total=plano.valor,
+        payment_status=StoreOrder.PaymentStatus.PAID if pago else StoreOrder.PaymentStatus.PENDING,
+        metadata={'origem': 'plano_de_saladas', 'plano_id': str(plano.id)},
+    )
+
+
+@pytest.mark.django_db
+class TestPendentes:
+    """Dono 30/11: 'faça um jeito de eu poder cancelar e excluir pendentes'."""
+
+    def test_cancelar_pendente_sem_motivo(self, api, loja):
+        from apps.stores.models import StoreOrder
+        p = _plano(loja, status=StoreSaladPlan.Status.PENDENTE)
+        venda = _venda_de(loja, p)
+        r = api.post(url(loja, f'{p.id}/'), {'acao': 'cancelar'}, format='json')
+        assert r.status_code == 200, r.content
+        p.refresh_from_db()
+        venda.refresh_from_db()
+        assert p.status == StoreSaladPlan.Status.CANCELADO
+        assert venda.status == StoreOrder.OrderStatus.CANCELLED
+        assert p.ajustes[-1]['acao'] == 'cancelar'
+
+    def test_excluir_pendente_some_da_lista(self, api, loja):
+        from apps.stores.models import StoreOrder
+        p = _plano(loja, status=StoreSaladPlan.Status.PENDENTE)
+        venda = _venda_de(loja, p)
+        r = api.delete(url(loja, f'{p.id}/'))
+        assert r.status_code == 204, r.content
+        assert not StoreSaladPlan.objects.filter(id=p.id).exists()
+        venda.refresh_from_db()
+        assert venda.status == StoreOrder.OrderStatus.CANCELLED
+
+    def test_excluir_cancelado_que_nunca_foi_pago(self, api, loja):
+        p = _plano(loja, status=StoreSaladPlan.Status.CANCELADO)
+        assert api.delete(url(loja, f'{p.id}/')).status_code == 204
+        assert not StoreSaladPlan.objects.filter(id=p.id).exists()
+
+    def test_nao_exclui_plano_pago(self, api, loja):
+        p = _plano(loja)
+        assert api.delete(url(loja, f'{p.id}/')).status_code == 400
+        assert StoreSaladPlan.objects.filter(id=p.id).exists()
+
+    def test_nao_exclui_cancelado_que_foi_pago(self, api, loja):
+        p = _plano(loja)
+        p.status = StoreSaladPlan.Status.CANCELADO
+        p.save(update_fields=['status'])
+        assert api.delete(url(loja, f'{p.id}/')).status_code == 400
+
+    def test_nao_exclui_se_a_venda_ja_foi_paga(self, api, loja):
+        p = _plano(loja, status=StoreSaladPlan.Status.PENDENTE)
+        _venda_de(loja, p, pago=True)
+        assert api.delete(url(loja, f'{p.id}/')).status_code == 400
+
+    def test_outra_loja_nao_exclui(self, loja):
+        outro = User.objects.create_user(username='intruso-del', password='x')
+        c = APIClient()
+        c.force_authenticate(user=outro)
+        p = _plano(loja, status=StoreSaladPlan.Status.PENDENTE)
+        assert c.delete(url(loja, f'{p.id}/')).status_code == 403
+        assert StoreSaladPlan.objects.filter(id=p.id).exists()

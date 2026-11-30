@@ -114,6 +114,8 @@ def ajustar(plano_id, store, acao: str, dados: dict, autor) -> dict:
 
     if acao == 'confirmar_pagamento':
         return _confirmar_pagamento(plano_id, store, autor)
+    if acao == 'cancelar' and _pendente(plano_id, store):
+        return _cancelar_pendente(plano_id, store, dados, autor)
 
     motivo = str(dados.get('motivo') or '').strip()
     if not motivo:
@@ -193,3 +195,71 @@ def _confirmar_pagamento(plano_id, store, autor) -> dict:
         venda.save(update_fields=['payment_status', 'status', 'paid_at', 'updated_at'])
     plano.refresh_from_db()
     return serializar(plano)
+
+
+def _pendente(plano_id, store) -> bool:
+    from apps.stores.models import StoreSaladPlan
+    return StoreSaladPlan.objects.filter(
+        id=plano_id, store=store, status=StoreSaladPlan.Status.PENDENTE,
+    ).exists()
+
+
+def _vendas_do_plano(store, plano):
+    from apps.stores.models import StoreOrder
+    return StoreOrder.objects.select_for_update().filter(
+        store=store, source='plano', metadata__plano_id=str(plano.id),
+    )
+
+
+def _cancelar_vendas_em_aberto(vendas):
+    from apps.stores.models import StoreOrder
+    for venda in vendas:
+        if venda.payment_status == StoreOrder.PaymentStatus.PAID:
+            continue
+        venda.status = StoreOrder.OrderStatus.CANCELLED
+        venda.payment_status = StoreOrder.PaymentStatus.FAILED
+        venda.save(update_fields=['status', 'payment_status', 'updated_at'])
+
+
+def _cancelar_pendente(plano_id, store, dados, autor) -> dict:
+    """Pendente (Pix não pago, cartão que ficou em análise): cancela sem pedir motivo."""
+    from apps.stores.models import StoreSaladPlan
+
+    with transaction.atomic():
+        plano = StoreSaladPlan.objects.select_for_update().filter(id=plano_id, store=store).first()
+        if plano is None:
+            raise LookupError
+        if plano.status != StoreSaladPlan.Status.PENDENTE:
+            raise AjusteInvalido('Este plano não está mais pendente.')
+        vendas = list(_vendas_do_plano(store, plano))
+        if any(v.payment_status == 'paid' for v in vendas):
+            raise AjusteInvalido('O pagamento já entrou. Atualize a lista.')
+        _cancelar_vendas_em_aberto(vendas)
+        plano.status = StoreSaladPlan.Status.CANCELADO
+        plano.ajustes = [*(plano.ajustes or []), {
+            'acao': 'cancelar', 'motivo': str(dados.get('motivo') or '').strip() or 'Pendente cancelado',
+            'autor': getattr(autor, 'username', '') or str(autor), 'em': timezone.now().isoformat(),
+        }]
+        plano.save(update_fields=['status', 'ajustes'])
+    return serializar(plano)
+
+
+def excluir(plano_id, store) -> None:
+    """Some com plano que nunca foi pago (pendente ou cancelado antes de pagar).
+
+    Plano pago não se exclui: é histórico de venda. A venda em aberto fica
+    cancelada (não apagada) para o caixa continuar batendo.
+    """
+    from apps.stores.models import StoreSaladPlan
+
+    with transaction.atomic():
+        plano = StoreSaladPlan.objects.select_for_update().filter(id=plano_id, store=store).first()
+        if plano is None:
+            raise LookupError
+        if plano.status == StoreSaladPlan.Status.ATIVO or plano.paid_at is not None:
+            raise AjusteInvalido('Plano pago não se exclui. Cancele.')
+        vendas = list(_vendas_do_plano(store, plano))
+        if any(v.payment_status == 'paid' for v in vendas):
+            raise AjusteInvalido('O pagamento deste plano já entrou. Não dá para excluir.')
+        _cancelar_vendas_em_aberto(vendas)
+        plano.delete()

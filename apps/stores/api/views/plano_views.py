@@ -149,7 +149,7 @@ class PlanoAssinantesView(APIView):
 
 
 class PlanoAssinanteAjusteView(APIView):
-    """POST {acao: estender|creditar|cancelar, dias|saladas, motivo}."""
+    """POST {acao: estender|creditar|cancelar, dias|saladas, motivo} · DELETE = excluir plano nunca pago."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request, store_slug, plano_id):
@@ -166,3 +166,18 @@ class PlanoAssinanteAjusteView(APIView):
         except AjusteInvalido as e:
             return Response({'error': str(e)}, status=400)
         return Response(plano)
+
+    def delete(self, request, store_slug, plano_id):
+        from apps.core.permissions import user_can_access_store
+        from apps.stores.services.assinantes_do_plano import AjusteInvalido, excluir
+
+        store = get_active_store(store_slug)
+        if not user_can_access_store(request.user, store):
+            return Response({'error': 'Sem permissão para esta loja.'}, status=403)
+        try:
+            excluir(plano_id, store)
+        except LookupError:
+            return Response({'error': 'Plano não encontrado.'}, status=404)
+        except AjusteInvalido as e:
+            return Response({'error': str(e)}, status=400)
+        return Response(status=status.HTTP_204_NO_CONTENT)
