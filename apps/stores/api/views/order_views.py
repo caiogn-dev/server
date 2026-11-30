@@ -1140,6 +1140,9 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             # campo como agregado ("'total' is an aggregate") e estourava 500.
             count_total=Count('id'),
             today=Count(Case(When(created_at__gte=today, then=1))),
+            # Pela data da ENTREGA: by_status['delivered'] é desde sempre (o
+            # Início mostrava "Entregues 622" — varredura 30/11).
+            entregues_hoje=Count(Case(When(status='delivered', delivered_at__gte=today, then=1))),
             this_week=Count(Case(When(created_at__gte=week_ago, then=1))),
             this_month=Count(Case(When(created_at__gte=month_ago, then=1))),
 
@@ -1170,6 +1173,7 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             'today': agg['today'],
             'this_week': agg['this_week'],
             'this_month': agg['this_month'],
+            'entregues_hoje': agg['entregues_hoje'],
             'by_status': {
                 status: agg.get(f'status_{status}', 0)
                 for status, _ in StoreOrder.OrderStatus.choices

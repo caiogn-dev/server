@@ -37,3 +37,22 @@ class OrderStatsPaymentStatusTest(APITestCase):
         self.assertEqual(Decimal(str(data['revenue']['pending'])), Decimal('30.00'))
         # isolamento: os 999 da outra loja não entram
         self.assertEqual(data['total'], 4)
+
+
+class EntreguesHojeTest(APITestCase):
+    """Início mostrava 'Entregues 622' (todos desde sempre) — varredura 30/11."""
+
+    def test_entregues_hoje_conta_pela_data_da_entrega(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        dono = User.objects.create_user(username='ow-ent', password='x')
+        loja = Store.objects.create(name='Ent', slug='loja-ent', owner=dono, status='active')
+        agora = timezone.now()
+        for quando in (agora, agora, agora - timedelta(days=3)):
+            o = StoreOrder.objects.create(store=loja, customer_name='C', customer_phone='+55', subtotal=1, total=1,
+                                          status='delivered')
+            StoreOrder.objects.filter(id=o.id).update(delivered_at=quando, created_at=agora - timedelta(days=5))
+        self.client.force_authenticate(dono)
+        data = self.client.get(f'/api/v1/stores/orders/stats/?store={loja.slug}').data
+        self.assertEqual(data['by_status']['delivered'], 3)
+        self.assertEqual(data['entregues_hoje'], 2)
