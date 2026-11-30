@@ -95,6 +95,35 @@ def sync_whatsapp_message_to_activity(sender, instance, created, **kwargs):
         logger.error(f"[UnifiedUser] Error logging message activity: {e}")
 
 
+def _adotar_nome_do_site(user, order):
+    """Nome digitado no SITE prevalece sobre o do perfil do WhatsApp.
+
+    30/11 (Cê): o nome do perfil do WhatsApp virou o cadastro; no site a cliente
+    digita o nome completo. Dono: o do WhatsApp é o que o cliente pôs lá
+    (às vezes nem é o nome), o do site é o verdadeiro. Só `source='web'`: bot,
+    painel, iFood e 99 trazem nome de outra origem. Nunca levanta — nome é
+    acessório do pedido.
+    """
+    try:
+        if (order.source or '') != 'web':
+            return
+        from apps.core.services.customer_identity import CustomerIdentityService as CIS
+        nome = CIS.clean_name(order.customer_name or '')
+        if not nome or CIS.is_placeholder_name(nome):
+            return
+        if user.name != nome:
+            user.name = nome
+            user.save(update_fields=['name'])
+        du = user.django_user
+        if du and not du.is_staff and not du.is_superuser:
+            primeiro, resto = CIS.split_name(nome)
+            if (du.first_name, du.last_name) != (primeiro, resto):
+                du.first_name, du.last_name = primeiro, resto
+                du.save(update_fields=['first_name', 'last_name'])
+    except Exception as exc:  # pragma: no cover - rede de segurança
+        logger.warning('Nome do site não adotado no pedido %s: %s', getattr(order, 'id', '?'), exc)
+
+
 @receiver(post_save, sender='stores.StoreOrder')
 def sync_store_order_to_unified_user(sender, instance, created, **kwargs):
     """
@@ -131,6 +160,9 @@ def sync_store_order_to_unified_user(sender, instance, created, **kwargs):
             guardar_endereco_do_pedido,
         )
         guardar_endereco_do_pedido(instance)
+
+        if created:
+            _adotar_nome_do_site(user, instance)
 
         # Recalcula os totais a partir de todos os pedidos deste telefone
         from apps.stores.models import StoreOrder
