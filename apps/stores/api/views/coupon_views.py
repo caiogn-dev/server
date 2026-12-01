@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.stores.models import StoreCoupon
@@ -40,6 +40,11 @@ class StoreCouponViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         tipo = params.get('discount_type')
         if tipo:
             qs = qs.filter(discount_type=tipo)
+        # O painel manda `search` desde sempre; sem isto a busca de Cupons
+        # devolvia a lista inteira e parecia quebrada (01/12/2026).
+        termo = (params.get('search') or '').strip()
+        if termo:
+            qs = qs.filter(Q(code__icontains=termo) | Q(description__icontains=termo))
         vencido = params.get('expired')
         if vencido == 'true':
             qs = qs.filter(valid_until__lt=timezone.now())
