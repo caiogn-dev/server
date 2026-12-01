@@ -170,6 +170,33 @@ def descartar_status_anterior_em_cache(sender, instance, **kwargs):
 
 
 @receiver(post_save, sender='stores.StoreOrder')
+def avisar_quadro_da_mudanca_de_status(sender, instance, created, **kwargs):
+    """Status mudou → o quadro de pedidos do painel fica sabendo (01/12/2026).
+
+    O aviso era chamado à mão em cada lugar que muda o status, e vários
+    esqueciam (iFood/99, entregador iFood, comandos do WhatsApp, edição do
+    pedido): o cartão ficava no status velho até o F5. Aqui vale para todo
+    `save()`. Precisa vir ANTES dos receivers que fazem `pop` no
+    `_ORDER_PREV_STATUS`. Aviso repetido (quem já avisava à mão) é inofensivo:
+    o painel só reaplica o mesmo status.
+
+    Tipo explícito (não o padrão): o padrão vira `order.paid` em pedido pago,
+    e no painel isso toca o som de PIX a cada mudança de status.
+    """
+    if created or not instance.pk:
+        return
+    anterior = _ORDER_PREV_STATUS.get(instance.pk)
+    if anterior is None or anterior == instance.status:
+        return
+    tipo = 'order.cancelled' if instance.status == 'cancelled' else 'order.updated'
+    try:
+        from apps.stores.services import realtime_service
+        transaction.on_commit(lambda: realtime_service.broadcast_order_event(instance, event_type=tipo))
+    except Exception:
+        logger.exception("avisar_quadro_da_mudanca_de_status: pedido %s", instance.pk)
+
+
+@receiver(post_save, sender='stores.StoreOrder')
 def on_order_created(sender, instance, created, **kwargs):
     """Trigger push notification when a new order is created."""
     if not created:
