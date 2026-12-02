@@ -25,11 +25,13 @@ cfg['tamanhos'] = [
     {**tam.get('semanal', {}), 'id': 'semanal', 'nome': 'Combo 5', 'saladas': 5, 'entregas': 2, 'dias': 7},
 ]
 cfg['faixas'] = [
-    {'id': 'classico', 'nome': 'Clássico', 'produtos': [Q, LOMBO, FILE], 'max_sabores': 3,
+    # 02/12 tarde: Clássico + Reforçado viraram UMA faixa; a mistura paga a
+    # MÉDIA dos acréscimos (pelo custo: 14 · 17 · 20 · 24,90 · 27) e o sabor
+    # acima da média fica com a parte dele.
+    {'id': 'classico', 'nome': 'Monte o seu', 'produtos': [Q, LOMBO, FILE, ALMO, TILA],
+     'max_sabores': 3, 'preco_pela_media': True,
      'precos_por_tamanho': {'semanal': '35.90', 'quinzenal': '33.90', 'mensal': '31.90'},
-     'acrescimos': {LOMBO: '1.00', FILE: '2.00'}},
-    {'id': 'reforcado', 'nome': 'Reforçado', 'produtos': [ALMO, TILA], 'max_sabores': 2,
-     'precos_por_tamanho': {'semanal': '41.90', 'quinzenal': '39.90', 'mensal': '37.90'}},
+     'acrescimos': {LOMBO: '1.00', FILE: '2.00', ALMO: '6.00', TILA: '7.00'}},
     {'id': 'all', 'nome': 'ALL Inclusive', 'todos': True,
      'produtos': [Q, LOMBO, FILE, ALMO, TILA, SALMAO, CAMARAO],
      'precos_por_tamanho': {'semanal': '45.90', 'quinzenal': '43.90', 'mensal': '41.90'},
@@ -38,6 +40,12 @@ cfg['faixas'] = [
 Store.objects.filter(id=loja.id).update(metadata={**loja.metadata, 'planos_de_saladas': cfg})
 from apps.stores.services.plano_de_saladas import PlanoDeSaladas
 loja.refresh_from_db()
+from apps.stores.models import StoreProduct
+StoreProduct.objects.filter(id=ALMO).update(cost_price='24.90')
+StoreProduct.objects.filter(id=TILA).update(cost_price='27.00')
+from django.core.cache import cache
+cache.delete(f'store:slug:{loja.slug}')
 for t in ('semanal', 'quinzenal', 'mensal'):
-    c = PlanoDeSaladas.cotar(loja, t, 'classico', [Q])
-    print(t, c['preco_unitario'], c['valor'], c['saladas'], 'saladas')
+    for s in ([Q], [Q, FILE], [Q, ALMO], [TILA]):
+        c = PlanoDeSaladas.cotar(loja, t, 'classico', s)
+        print(t, len(s), c['preco_unitario'], c['valor'], c['saladas'], 'cota', c['premium_limite'])

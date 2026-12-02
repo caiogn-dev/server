@@ -57,6 +57,8 @@ def _vitrine(store, previa: bool = False) -> dict:
             # mais caro; `todos` = sem escolha. Vazio = tabela antiga (`precos`).
             'precos_por_tamanho': {str(k): str(v) for k, v in (f.get('precos_por_tamanho') or {}).items()},
             'todos': bool(f.get('todos')),
+            # 02/12: mistura paga a MÉDIA dos acréscimos; o sabor acima dela tem cota.
+            'preco_pela_media': bool(f.get('preco_pela_media')),
             'max_sabores': int(f.get('max_sabores') or 3),
             'produtos': itens,
         })

@@ -96,3 +96,52 @@ def test_escada_sempre_desce(loja):
         precos = [PlanoDeSaladas.cotar(loja, t, faixa['id'], sabores)['preco_unitario']
                   for t in ('semanal', 'quinzenal', 'mensal')]
         assert precos == sorted(precos, reverse=True), faixa['id']
+
+
+# ── Preço gradual pela MÉDIA dos sabores (dono, 02/12 tarde) ──────────────
+# "Queridinha + Filé é diferente de Queridinha + Almôndega." O sabor mais caro
+# não decide sozinho: a salada custa a base do tamanho + a média dos acréscimos.
+# Quem mistura paga o meio — então o sabor acima da média tem cota (a parte
+# dele), senão pagaria o meio e comeria só o caro.
+
+MONTE = {
+    'ativo': True,
+    'tamanhos': CONFIG['tamanhos'],
+    'faixas': [{'id': 'monte', 'nome': 'Monte o seu', 'produtos': ['q', 'l', 'f', 'a', 't'],
+                'max_sabores': 3, 'preco_pela_media': True,
+                'precos_por_tamanho': {'semanal': '35.90', 'quinzenal': '33.90', 'mensal': '31.90'},
+                'acrescimos': {'l': '1.00', 'f': '2.00', 'a': '6.00', 't': '7.00'}}],
+}
+
+
+@pytest.fixture
+def monte(db):
+    dono = User.objects.create_user(username='dono-monte', password='x')
+    return Store.objects.create(owner=dono, name='Monte', slug='monte', status='active',
+                                metadata={'planos_de_saladas': MONTE})
+
+
+def test_mistura_paga_a_media(monte):
+    p = lambda s: PlanoDeSaladas.cotar(monte, 'mensal', 'monte', s)['preco_unitario']  # noqa: E731
+    assert p(['q']) == Decimal('31.90')
+    assert p(['q', 'f']) == Decimal('32.90')        # +1 (média de 0 e 2)
+    assert p(['q', 'a']) == Decimal('34.90')        # +3
+    assert p(['a']) == Decimal('37.90')
+    assert p(['q', 'f', 't']) == Decimal('34.90')   # +3
+
+
+def test_sabor_acima_da_media_tem_a_parte_dele(monte):
+    c = PlanoDeSaladas.cotar(monte, 'mensal', 'monte', ['q', 't'])
+    assert c['premium'] == ['t']
+    assert c['premium_limite'] == 8          # metade de 16
+
+
+def test_um_sabor_so_nao_tem_cota(monte):
+    c = PlanoDeSaladas.cotar(monte, 'mensal', 'monte', ['t'])
+    assert c['premium'] == [] and c['premium_limite'] == 0
+
+
+def test_tres_sabores_cota_pela_parte(monte):
+    c = PlanoDeSaladas.cotar(monte, 'mensal', 'monte', ['q', 'l', 't'])   # média 2,67
+    assert c['premium'] == ['t']
+    assert c['premium_limite'] == 6          # ceil(16 / 3)

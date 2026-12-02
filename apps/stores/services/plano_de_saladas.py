@@ -107,8 +107,10 @@ class PlanoDeSaladas:
             raise ValueError('Plano indisponível.')
 
         produtos = [str(p) for p in (faixa.get('produtos') or [])]
+        cota = None
         if faixa.get('precos_por_tamanho'):
             escolhidos, preco = PlanoDeSaladas._preco_da_escada(faixa, tamanho, produtos, sabores)
+            cota = PlanoDeSaladas._cota_da_mistura(faixa, escolhidos)
         else:
             escolhidos, preco = PlanoDeSaladas._preco_por_sabores(faixa, produtos, sabores)
 
@@ -126,12 +128,17 @@ class PlanoDeSaladas:
         saladas = pagas + bonus
         premium = [str(p) for p in (faixa.get('premium') or []) if str(p) in escolhidos]
         a_cada = int(faixa.get('premium_a_cada') or 0)
+        premium_limite = (saladas // a_cada) if (premium and a_cada > 0) else 0
+        if cota is not None:
+            # Mistura paga a média: o sabor acima dela fica com a parte dele.
+            premium, parte = cota
+            premium_limite = -(-saladas * parte // len(escolhidos)) if premium else 0
         return {
             'tamanho': tamanho['id'], 'tamanho_nome': tamanho.get('nome') or tamanho['id'],
             'faixa': faixa['id'], 'faixa_nome': faixa.get('nome') or faixa['id'],
             'sabores': escolhidos,
             'premium': premium,
-            'premium_limite': (saladas // a_cada) if (premium and a_cada > 0) else 0,
+            'premium_limite': premium_limite,
             'preco_unitario': preco,
             'saladas': saladas,
             'saladas_pagas': pagas,
@@ -156,9 +163,29 @@ class PlanoDeSaladas:
         limite = int(faixa.get('max_sabores') or 3)
         if not escolhidos or len(escolhidos) > limite:
             raise ValueError(f'Escolha de 1 a {limite} sabores.')
-        acrescimos = faixa.get('acrescimos') or {}
-        extra = max(Decimal(str(acrescimos.get(s) or 0)) for s in escolhidos)
+        valores = PlanoDeSaladas._acrescimos(faixa, escolhidos)
+        if faixa.get('preco_pela_media'):
+            # Gradual (dono, 02/12): Queridinha + Filé ≠ Queridinha + Almôndega.
+            extra = _dinheiro(sum(valores) / len(valores))
+        else:
+            extra = max(valores)
         return escolhidos, Decimal(str(base)) + extra
+
+    @staticmethod
+    def _acrescimos(faixa, escolhidos):
+        acrescimos = faixa.get('acrescimos') or {}
+        return [Decimal(str(acrescimos.get(s) or 0)) for s in escolhidos]
+
+    @staticmethod
+    def _cota_da_mistura(faixa, escolhidos):
+        """(sabores acima da média, quantos são) — só no preço pela média e
+        com mistura de preços diferentes; senão None (sem cota)."""
+        if not faixa.get('preco_pela_media') or faixa.get('todos') or len(escolhidos) < 2:
+            return None
+        valores = PlanoDeSaladas._acrescimos(faixa, escolhidos)
+        media = sum(valores) / len(valores)
+        acima = [s for s, v in zip(escolhidos, valores) if v > media]
+        return (acima, len(acima)) if acima else None
 
     @staticmethod
     def _preco_por_sabores(faixa, produtos, sabores):
