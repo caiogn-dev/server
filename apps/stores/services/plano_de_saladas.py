@@ -410,7 +410,8 @@ class PlanoDeSaladas:
                 return False
             PlanoDeSaladas._ativar(plano, order.paid_at)
         logger.info('plano: %s ativado pela venda %s (%s)', plano, order.order_number, plano.bandeira)
-        if not (order.metadata or {}).get('maquininha'):
+        meta = order.metadata or {}
+        if not (meta.get('maquininha') or meta.get('lancado_no_painel')):
             # Online: o aviso "Plano vendido" esperou a aprovação. Sai agora.
             from apps.stores.models import StoreOrder
             from apps.stores.tasks import notify_new_order_push

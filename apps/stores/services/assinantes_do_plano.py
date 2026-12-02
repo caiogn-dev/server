@@ -67,7 +67,21 @@ def serializar(plano, agora=None) -> dict:
     }
 
 
-def listar(store, filtro: str = 'ativos') -> dict:
+def _buscar(qs, busca: str):
+    """Telefone (qualquer formato, basta um pedaço dos dígitos) ou nome."""
+    from django.db.models import Q
+    busca = (busca or '').strip()
+    if not busca:
+        return qs
+    digitos = ''.join(c for c in busca if c.isdigit())
+    filtro = Q(payer_name__icontains=busca)
+    if len(digitos) >= 4:
+        # (63) 98888-7777 → 63988887777, gravado como 5563988887777.
+        filtro |= Q(phone__contains=digitos[-11:] if len(digitos) > 11 else digitos)
+    return qs.filter(filtro)
+
+
+def listar(store, filtro: str = 'ativos', busca: str = '') -> dict:
     from apps.stores.models import StoreSaladPlan
 
     agora = timezone.now()
@@ -82,6 +96,9 @@ def listar(store, filtro: str = 'ativos') -> dict:
         'cancelados': base.filter(status=S.CANCELADO),
     }
     qs = filtros.get(filtro, ativos)
+    if (busca or '').strip():
+        # Buscando um cliente: procura em todos os planos, não só no filtro.
+        qs = _buscar(base.exclude(status=S.PENDENTE, created_at__lt=agora - timedelta(days=7)), busca)
     lista = list(ativos)
     resumo = {
         'ativos': len(lista),
@@ -150,6 +167,23 @@ def ajustar(plano_id, store, acao: str, dados: dict, autor) -> dict:
             plano.restantes += qtd
             plano.save(update_fields=['restantes'])
             registro['saladas'] = qtd
+        elif acao == 'baixar_saladas':
+            # Salada entregue fora do site (balcão, WhatsApp, PDV): sai do
+            # saldo, senão o site paga a mesma salada de novo depois.
+            qtd = _inteiro(dados.get('saladas'), 'Saladas', MAX_SALADAS)
+            if qtd > plano.restantes:
+                raise AjusteInvalido(f'O plano só tem {plano.restantes} salada(s).')
+            plano.restantes -= qtd
+            plano.save(update_fields=['restantes'])
+            registro['saladas'] = qtd
+        elif acao == 'baixar_entregas':
+            qtd = _inteiro(dados.get('entregas'), 'Entregas', MAX_SALADAS)
+            disponiveis = int(cupom.remaining) if cupom else 0
+            if qtd > disponiveis:
+                raise AjusteInvalido(f'O plano só tem {disponiveis} entrega(s) grátis.')
+            cupom.remaining -= qtd
+            cupom.save(update_fields=['remaining'])
+            registro['entregas'] = qtd
         elif acao == 'cancelar':
             plano.status = StoreSaladPlan.Status.CANCELADO
             registro['restantes'] = plano.restantes
@@ -263,3 +297,101 @@ def excluir(plano_id, store) -> None:
             raise AjusteInvalido('O pagamento deste plano já entrou. Não dá para excluir.')
         _cancelar_vendas_em_aberto(vendas)
         plano.delete()
+
+
+#: Como o lojista recebeu o plano vendido fora do site → payment_method da venda.
+PAGAMENTOS_NO_BALCAO = {
+    'cash': 'cash', 'pix': 'pix', 'card_on_delivery': 'card_on_delivery',
+    'voucher_on_delivery': 'voucher_on_delivery', 'bank_transfer': 'bank_transfer',
+}
+
+
+def lancar(store, dados: dict, autor) -> dict:
+    """Plano vendido no balcão ou no WhatsApp: entra JÁ PAGO e ativo.
+
+    Usa a mesma cotação do site (tamanho, faixa, sabores) e a mesma venda
+    `source='plano'` — o caixa conta a venda e o cliente vê o saldo no site.
+    `ja_usadas`/`entregas_usadas`: o que ele já levou antes de lançar.
+    """
+    from apps.stores.models import StoreOrder, StoreSaladPlan
+    from apps.stores.models.cashback import StoreDeliveryCoupon
+    from apps.stores.services.carteira_service import CarteiraService
+    from apps.stores.services.plano_de_saladas import PlanoDeSaladas, _dinheiro
+
+    metodo = PAGAMENTOS_NO_BALCAO.get(str(dados.get('pagamento') or ''))
+    if metodo is None:
+        raise AjusteInvalido('Diga como o cliente pagou.')
+    sabores = dados.get('sabores') or []
+    if not isinstance(sabores, list):
+        raise AjusteInvalido('Sabores inválidos.')
+    nome = str(dados.get('nome') or '').strip()
+    ja_usadas = _opcional(dados.get('ja_usadas'), 'Saladas já usadas')
+    entregas_usadas = _opcional(dados.get('entregas_usadas'), 'Entregas já usadas')
+    autor_nome = getattr(autor, 'username', '') or str(autor)
+
+    try:
+        with transaction.atomic():
+            reserva = PlanoDeSaladas.reservar(
+                store, str(dados.get('phone') or ''), str(dados.get('tamanho') or ''),
+                str(dados.get('faixa') or ''), [str(s) for s in sabores][:20],
+                payer_name=nome, previa=True, forma_pagamento=metodo,
+            )
+            plano = StoreSaladPlan.objects.select_for_update().get(id=reserva['plano_id'])
+            if dados.get('valor') not in (None, ''):
+                try:
+                    valor = _dinheiro(dados['valor'])
+                except Exception:
+                    raise AjusteInvalido('Valor inválido.')
+                if valor < 0:
+                    raise AjusteInvalido('Valor inválido.')
+                plano.valor = valor
+                plano.save(update_fields=['valor'])
+            if ja_usadas > plano.saladas:
+                raise AjusteInvalido(f'O plano tem {plano.saladas} saladas.')
+            if entregas_usadas > plano.entregas:
+                raise AjusteInvalido(f'O plano tem {plano.entregas} entregas.')
+
+            venda = PlanoDeSaladas._venda_pendente(
+                plano, metodo, {'lancado_no_painel': True, 'lancado_por': autor_nome},
+            )
+            # Paga → o signal ativa o plano (saladas, validade, entregas).
+            agora = timezone.now()
+            venda.payment_status = StoreOrder.PaymentStatus.PAID
+            venda.status = StoreOrder.OrderStatus.CONFIRMED
+            venda.paid_at = agora
+            venda.save(update_fields=['payment_status', 'status', 'paid_at', 'updated_at'])
+            plano.refresh_from_db()
+            if plano.status != StoreSaladPlan.Status.ATIVO:
+                raise AjusteInvalido('Não consegui ativar o plano.')
+
+            registro = {'acao': 'lancar', 'motivo': f'Vendido fora do site ({metodo})',
+                        'autor': autor_nome, 'em': agora.isoformat()}
+            if ja_usadas:
+                plano.restantes -= ja_usadas
+                registro['saladas'] = ja_usadas
+            if entregas_usadas:
+                StoreDeliveryCoupon.objects.filter(store=store, source_ref=plano.source_ref).update(
+                    remaining=max(0, plano.entregas - entregas_usadas),
+                )
+                registro['entregas'] = entregas_usadas
+            plano.ajustes = [*(plano.ajustes or []), registro]
+            plano.save(update_fields=['restantes', 'ajustes'])
+    except ValueError as e:
+        raise AjusteInvalido(str(e))
+
+    usuario = CarteiraService._cadastrar_cliente(store, plano.phone, nome)
+    if usuario is not None:
+        StoreOrder.objects.filter(id=venda.id).update(customer=usuario)
+    return serializar(plano)
+
+
+def _opcional(valor, nome) -> int:
+    if valor in (None, ''):
+        return 0
+    try:
+        n = int(valor)
+    except (TypeError, ValueError):
+        raise AjusteInvalido(f'{nome} inválido.')
+    if n < 0:
+        raise AjusteInvalido(f'{nome} inválido.')
+    return n

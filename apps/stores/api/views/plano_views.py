@@ -136,7 +136,7 @@ class PlanoCompraView(APIView):
 
 
 class PlanoAssinantesView(APIView):
-    """GET — assinantes do plano de saladas da loja (dono/equipe)."""
+    """GET — assinantes do plano de saladas da loja (dono/equipe) · POST — lança plano vendido fora do site."""
     permission_classes = [IsAuthenticated]
 
     def get(self, request, store_slug):
@@ -146,7 +146,22 @@ class PlanoAssinantesView(APIView):
         store = get_active_store(store_slug)
         if not user_can_access_store(request.user, store):
             return Response({'error': 'Sem permissão para esta loja.'}, status=403)
-        return Response(listar(store, request.query_params.get('filtro') or 'ativos'))
+        return Response(listar(store, request.query_params.get('filtro') or 'ativos',
+                               busca=(request.query_params.get('busca') or '')[:60]))
+
+    def post(self, request, store_slug):
+        """Lança plano vendido no balcão/WhatsApp, já pago."""
+        from apps.core.permissions import user_can_access_store
+        from apps.stores.services.assinantes_do_plano import AjusteInvalido, lancar
+
+        store = get_active_store(store_slug)
+        if not user_can_access_store(request.user, store):
+            return Response({'error': 'Sem permissão para esta loja.'}, status=403)
+        try:
+            plano = lancar(store, request.data, request.user)
+        except AjusteInvalido as e:
+            return Response({'error': str(e)}, status=400)
+        return Response(plano, status=status.HTTP_201_CREATED)
 
 
 class PlanoAssinanteAjusteView(APIView):
