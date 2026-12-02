@@ -32,6 +32,7 @@ def _vitrine(store, previa: bool = False) -> dict:
     faixas = []
     for f in cfg['faixas']:
         precos = f.get('precos') or {}
+        acrescimos = {str(k): str(v) for k, v in (f.get('acrescimos') or {}).items()}
         itens = [
             {
                 'id': pid, 'nome': produtos[pid].name,
@@ -39,6 +40,8 @@ def _vitrine(store, previa: bool = False) -> dict:
                 'foto': produtos[pid].get_main_image_url() or '',
                 'recorte': str(recortes.get(pid) or ''),
                 'premium': pid in {str(x) for x in (f.get('premium') or [])},
+                # Quanto este sabor soma ao preço da salada do plano (escada, 02/12).
+                'acrescimo': acrescimos.get(pid, '0'),
             }
             for pid in (str(x) for x in (f.get('produtos') or [])) if pid in produtos
         ]
@@ -50,6 +53,11 @@ def _vitrine(store, previa: bool = False) -> dict:
             # 'todos' = sem escolha (vale a faixa inteira); senão, nº de sabores → preço.
             'precos': {str(k): str(v) for k, v in precos.items()},
             'premium_a_cada': int(f.get('premium_a_cada') or 0),
+            # Escada (02/12): preço da salada por tamanho + acréscimo do sabor
+            # mais caro; `todos` = sem escolha. Vazio = tabela antiga (`precos`).
+            'precos_por_tamanho': {str(k): str(v) for k, v in (f.get('precos_por_tamanho') or {}).items()},
+            'todos': bool(f.get('todos')),
+            'max_sabores': int(f.get('max_sabores') or 3),
             'produtos': itens,
         })
     return {
@@ -58,6 +66,7 @@ def _vitrine(store, previa: bool = False) -> dict:
             {'id': t['id'], 'nome': t.get('nome') or t['id'],
              'saladas': int(t.get('saladas') or 0), 'entregas': int(t.get('entregas') or 0),
              'dias': int(t.get('dias') or 30),
+             'bonus': max(0, int(t.get('bonus') or 0)), 'destaque': bool(t.get('destaque')),
              # Plano de valor fechado (teste do dono): a tela tem que cobrar o
              # mesmo que o Pix, senão mostra 34,90 e cobra 1,00.
              **({'preco_fixo': str(t['preco_fixo'])} if t.get('preco_fixo') is not None else {})}

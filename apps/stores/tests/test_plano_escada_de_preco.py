@@ -1,0 +1,98 @@
+"""Escada de preço do plano (dono, 02/12): o maior combo é a vantagem óbvia.
+
+O preço da salada cai com o TAMANHO do plano (35,90 → 33,90 → 31,90), o
+sabor mais caro escolhido soma o acréscimo dele (Filé +2, Lombo +1) e o
+Combo 15 ganha salada de presente. A quantidade de sabores não mexe no preço.
+"""
+from decimal import Decimal
+
+import pytest
+from django.contrib.auth import get_user_model
+
+from apps.stores.models import Store
+from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+
+User = get_user_model()
+
+CONFIG = {
+    'ativo': True,
+    'tamanhos': [
+        {'id': 'semanal', 'nome': 'Combo 5', 'saladas': 5, 'entregas': 2, 'dias': 7},
+        {'id': 'quinzenal', 'nome': 'Combo 10', 'saladas': 10, 'entregas': 5, 'dias': 15},
+        {'id': 'mensal', 'nome': 'Combo 15', 'saladas': 15, 'entregas': 10, 'dias': 30,
+         'bonus': 1, 'destaque': True},
+    ],
+    'faixas': [
+        {'id': 'classico', 'nome': 'Clássico', 'produtos': ['q', 'l', 'f'], 'max_sabores': 3,
+         'precos_por_tamanho': {'semanal': '35.90', 'quinzenal': '33.90', 'mensal': '31.90'},
+         'acrescimos': {'l': '1.00', 'f': '2.00'}},
+        {'id': 'all', 'nome': 'ALL', 'produtos': ['q', 'l', 'f', 's'], 'todos': True,
+         'precos_por_tamanho': {'semanal': '45.90', 'quinzenal': '43.90', 'mensal': '41.90'},
+         'premium': ['s'], 'premium_a_cada': 5},
+    ],
+}
+
+
+@pytest.fixture
+def loja(db):
+    dono = User.objects.create_user(username='dono-escada', password='x')
+    return Store.objects.create(owner=dono, name='Escada', slug='escada', status='active',
+                                metadata={'planos_de_saladas': CONFIG})
+
+
+def test_preco_cai_com_o_tamanho(loja):
+    precos = [PlanoDeSaladas.cotar(loja, t, 'classico', ['q'])['preco_unitario']
+              for t in ('semanal', 'quinzenal', 'mensal')]
+    assert precos == [Decimal('35.90'), Decimal('33.90'), Decimal('31.90')]
+
+
+def test_quantidade_de_sabores_nao_muda_preco(loja):
+    um = PlanoDeSaladas.cotar(loja, 'quinzenal', 'classico', ['q'])
+    dois = PlanoDeSaladas.cotar(loja, 'quinzenal', 'classico', ['q', 'l'])
+    tres = PlanoDeSaladas.cotar(loja, 'quinzenal', 'classico', ['q', 'l', 'f'])
+    assert um['preco_unitario'] == Decimal('33.90')
+    assert dois['preco_unitario'] == Decimal('34.90')   # Lombo +1
+    assert tres['preco_unitario'] == Decimal('35.90')   # paga pelo mais caro (Filé +2)
+
+
+def test_file_sozinho(loja):
+    c = PlanoDeSaladas.cotar(loja, 'mensal', 'classico', ['f'])
+    assert c['preco_unitario'] == Decimal('33.90')
+    assert c['valor'] == Decimal('508.50')
+
+
+def test_combo_15_ganha_salada_de_presente(loja):
+    c = PlanoDeSaladas.cotar(loja, 'mensal', 'classico', ['q'])
+    assert c['valor'] == Decimal('478.50')      # paga 15
+    assert c['saladas'] == 16                    # leva 16
+    assert c['bonus'] == 1
+
+
+def test_reserva_credita_as_saladas_com_o_presente(loja):
+    r = PlanoDeSaladas.reservar(loja, '63999990000', 'mensal', 'classico', ['q'])
+    from apps.stores.models import StoreSaladPlan
+    p = StoreSaladPlan.objects.get(id=r['plano_id'])
+    assert p.saladas == 16 and p.valor == Decimal('478.50')
+
+
+def test_mais_sabores_que_o_limite_recusa(loja):
+    cfg = {**CONFIG, 'faixas': [{**CONFIG['faixas'][0], 'max_sabores': 2}]}
+    loja.metadata = {'planos_de_saladas': cfg}
+    with pytest.raises(ValueError):
+        PlanoDeSaladas.cotar(loja, 'mensal', 'classico', ['q', 'l', 'f'])
+
+
+def test_faixa_todos_vale_tudo_sem_escolha(loja):
+    c = PlanoDeSaladas.cotar(loja, 'mensal', 'all', [])
+    assert c['preco_unitario'] == Decimal('41.90')
+    assert set(c['sabores']) == {'q', 'l', 'f', 's'}
+    assert c['premium_limite'] == 3  # 16 saladas, 1 a cada 5
+
+
+def test_escada_sempre_desce(loja):
+    """Travado: combo maior nunca pode sair mais caro por salada."""
+    for faixa in CONFIG['faixas']:
+        sabores = [] if faixa.get('todos') else ['f']
+        precos = [PlanoDeSaladas.cotar(loja, t, faixa['id'], sabores)['preco_unitario']
+                  for t in ('semanal', 'quinzenal', 'mensal')]
+        assert precos == sorted(precos, reverse=True), faixa['id']

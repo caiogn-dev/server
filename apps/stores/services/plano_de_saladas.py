@@ -107,31 +107,23 @@ class PlanoDeSaladas:
             raise ValueError('Plano indisponível.')
 
         produtos = [str(p) for p in (faixa.get('produtos') or [])]
-        precos = faixa.get('precos') or {}
-        if 'todos' in precos:
-            # Faixa sem escolha (ALL Inclusive): vale tudo da faixa.
-            escolhidos = produtos
-            preco = precos['todos']
+        if faixa.get('precos_por_tamanho'):
+            escolhidos, preco = PlanoDeSaladas._preco_da_escada(faixa, tamanho, produtos, sabores)
         else:
-            escolhidos = list(dict.fromkeys(str(s) for s in (sabores or [])))
-            if any(s not in produtos for s in escolhidos):
-                raise ValueError('Um dos sabores escolhidos não faz parte desta faixa.')
-            preco = precos.get(str(len(escolhidos)))
-            if not escolhidos or preco is None:
-                validos = sorted(int(k) for k in precos if str(k).isdigit())
-                raise ValueError(
-                    f'Escolha {" ou ".join(str(v) for v in validos)} sabor(es) para esta faixa.'
-                )
+            escolhidos, preco = PlanoDeSaladas._preco_por_sabores(faixa, produtos, sabores)
 
         preco = _dinheiro(preco)
-        saladas = int(tamanho.get('saladas') or 0)
-        if saladas <= 0 or preco <= 0:
+        pagas = int(tamanho.get('saladas') or 0)
+        if pagas <= 0 or preco <= 0:
             raise ValueError('Plano indisponível.')
-        valor = _dinheiro(preco * saladas)
+        valor = _dinheiro(preco * pagas)
         if tamanho.get('preco_fixo') is not None:
             # Plano de teste do dono: valor fechado (R$ 1), independe da faixa.
             valor = _dinheiro(tamanho['preco_fixo'])
-            preco = _dinheiro(valor / saladas)
+            preco = _dinheiro(valor / pagas)
+        # Salada de presente do combo grande: entra no crédito, não na cobrança.
+        bonus = max(0, int(tamanho.get('bonus') or 0))
+        saladas = pagas + bonus
         premium = [str(p) for p in (faixa.get('premium') or []) if str(p) in escolhidos]
         a_cada = int(faixa.get('premium_a_cada') or 0)
         return {
@@ -142,10 +134,48 @@ class PlanoDeSaladas:
             'premium_limite': (saladas // a_cada) if (premium and a_cada > 0) else 0,
             'preco_unitario': preco,
             'saladas': saladas,
+            'saladas_pagas': pagas,
+            'bonus': bonus,
             'entregas': int(tamanho.get('entregas') or 0),
             'dias': int(tamanho.get('dias') or 30),
             'valor': valor,
         }
+
+    @staticmethod
+    def _preco_da_escada(faixa, tamanho, produtos, sabores):
+        """02/12: preço da salada pelo TAMANHO (cai no combo maior) + acréscimo
+        do sabor mais caro escolhido. Quantos sabores, tanto faz."""
+        base = (faixa.get('precos_por_tamanho') or {}).get(tamanho['id'])
+        if base is None:
+            raise ValueError('Plano indisponível.')
+        if faixa.get('todos'):
+            return produtos, Decimal(str(base))
+        escolhidos = list(dict.fromkeys(str(s) for s in (sabores or [])))
+        if any(s not in produtos for s in escolhidos):
+            raise ValueError('Um dos sabores escolhidos não faz parte desta faixa.')
+        limite = int(faixa.get('max_sabores') or 3)
+        if not escolhidos or len(escolhidos) > limite:
+            raise ValueError(f'Escolha de 1 a {limite} sabores.')
+        acrescimos = faixa.get('acrescimos') or {}
+        extra = max(Decimal(str(acrescimos.get(s) or 0)) for s in escolhidos)
+        return escolhidos, Decimal(str(base)) + extra
+
+    @staticmethod
+    def _preco_por_sabores(faixa, produtos, sabores):
+        """Tabela antiga (até 02/12): preço pelo número de sabores."""
+        precos = faixa.get('precos') or {}
+        if 'todos' in precos:
+            return produtos, precos['todos']
+        escolhidos = list(dict.fromkeys(str(s) for s in (sabores or [])))
+        if any(s not in produtos for s in escolhidos):
+            raise ValueError('Um dos sabores escolhidos não faz parte desta faixa.')
+        preco = precos.get(str(len(escolhidos)))
+        if not escolhidos or preco is None:
+            validos = sorted(int(k) for k in precos if str(k).isdigit())
+            raise ValueError(
+                f'Escolha {" ou ".join(str(v) for v in validos)} sabor(es) para esta faixa.'
+            )
+        return escolhidos, preco
 
     # ── compra ──────────────────────────────────────────────────────────
 
@@ -338,7 +368,7 @@ class PlanoDeSaladas:
             'tamanho': c['tamanho'], 'tamanho_nome': c['tamanho_nome'],
             'faixa': c['faixa'], 'faixa_nome': c['faixa_nome'],
             'sabores': c['sabores'], 'saladas': c['saladas'],
-            'entregas': c['entregas'], 'dias': c['dias'],
+            'entregas': c['entregas'], 'dias': c['dias'], 'bonus': c.get('bonus', 0),
             'preco_unitario': str(c['preco_unitario']), 'valor': str(c['valor']),
         }
 
