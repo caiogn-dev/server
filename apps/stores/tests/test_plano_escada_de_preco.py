@@ -145,3 +145,26 @@ def test_tres_sabores_cota_pela_parte(monte):
     c = PlanoDeSaladas.cotar(monte, 'mensal', 'monte', ['q', 'l', 't'])   # média 2,67
     assert c['premium'] == ['t']
     assert c['premium_limite'] == 6          # ceil(16 / 3)
+
+
+def test_logado_pelo_whatsapp_ve_o_plano_sem_mandar_telefone(loja, monkeypatch):
+    """02/12: o dono entrou pelo WhatsApp e o cardápio não mostrava o plano —
+    o navegador não tinha telefone guardado e a vitrine respondia vazio."""
+    from rest_framework.test import APIClient
+    # A vitrine busca produtos por UUID; aqui só importa o "meus".
+    monkeypatch.setattr('apps.stores.api.views.plano_views._vitrine', lambda *a, **k: {})
+    cliente = User.objects.create_user(username='cliente_5563988887777')
+    cliente.set_unusable_password()
+    cliente.save()
+    r = PlanoDeSaladas.reservar(loja, '63988887777', 'semanal', 'classico', ['q'])
+    from apps.stores.models import StoreSaladPlan
+    plano = StoreSaladPlan.objects.get(id=r['plano_id'])
+    PlanoDeSaladas._ativar(plano)
+    c = APIClient()
+    c.force_authenticate(cliente)
+    for phone in ('', '63911112222'):   # sem telefone, ou com um antigo de outro número
+        d = c.get(f'/api/v1/stores/{loja.slug}/planos/', {'phone': phone}).json()
+        assert d['telefone_verificado'] is True, phone
+        assert [m['restantes'] for m in d['meus']] == [5], phone
+    anonimo = APIClient().get(f'/api/v1/stores/{loja.slug}/planos/', {'phone': '63988887777'}).json()
+    assert anonimo['meus'] == []

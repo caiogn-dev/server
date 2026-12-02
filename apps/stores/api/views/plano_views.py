@@ -93,6 +93,14 @@ class PlanosView(APIView):
         dados = _vitrine(store, previa=_previa(request))
         phone = (request.query_params.get('phone') or '').strip()
         verificado = bool(phone) and telefone_comprovado(request, phone)
+        if not verificado:
+            # Entrou pelo WhatsApp mas o navegador não tem telefone guardado
+            # (ou tem outro, antigo): vale o número do login (dono, 02/12:
+            # "entrei e não mudou nada").
+            from apps.stores.services.carteira_service import telefone_provado
+            provado = telefone_provado(request)
+            if provado:
+                phone, verificado = provado, True
         # Sem prova do número não se responde nada sobre ele: senão a vitrine
         # vira oráculo de "este telefone é assinante".
         dados['telefone_verificado'] = verificado
