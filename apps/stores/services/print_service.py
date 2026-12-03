@@ -463,6 +463,23 @@ def _troco_da_comanda(order: StoreOrder) -> dict:
     }
 
 
+def _entrega_junto(order: StoreOrder, metadata: dict) -> str:
+    """'ENTREGA JUNTO: Pastita #123 + Ivoneth #45' — os outros pedidos da
+    mesma sacola da casa. Vazio quando o pedido é de uma marca só."""
+    casa = metadata.get('casa') if isinstance(metadata.get('casa'), dict) else None
+    numeros = [n for n in (casa or {}).get('pedidos') or [] if n != order.order_number]
+    if not numeros:
+        return ''
+    irmaos = (StoreOrder.objects.filter(order_number__in=numeros, store__owner_id=order.store.owner_id)
+              .select_related('store').order_by('store__name'))
+    partes = [f'{o.store.name} #{_numero_curto_da_casa(o.order_number)}' for o in irmaos]
+    return f"ENTREGA JUNTO: {' + '.join(partes)}" if partes else ''
+
+
+def _numero_curto_da_casa(numero: str) -> str:
+    return str(numero or '')[-4:]
+
+
 def _notas_da_loja(order: StoreOrder) -> str:
     """Faixa "ATENCAO DA LOJA" da comanda — a única que todo agente imprime.
 
@@ -478,6 +495,10 @@ def _notas_da_loja(order: StoreOrder) -> str:
     linha_da_ocasiao = para_comanda(metadata.get(CHAVE_DO_PEDIDO))
     if linha_da_ocasiao:
         notas = f'{linha_da_ocasiao} | {notas}' if notas else linha_da_ocasiao
+    # Sacola da casa (03/12): o motoboy leva os pedidos das marcas juntos.
+    junto = _entrega_junto(order, metadata)
+    if junto:
+        notas = f'{junto} | {notas}' if notas else junto
     if order.payment_method == 'card_on_delivery' and order.payment_status != 'paid':
         valor = f"{Decimal(order.total or 0):.2f}".replace('.', ',')
         aviso = f'LEVAR MAQUININHA - cobrar R$ {valor} no cartao'

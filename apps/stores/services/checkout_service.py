@@ -2882,6 +2882,12 @@ class CheckoutService:
             if e_de_carteira(store_payment.external_reference):
                 return CarteiraService.aplicar_pagamento(store_payment)
 
+            # Sacola da casa (03/12): um PIX paga os pedidos de várias marcas.
+            # Antes da venda avulsa, senão viraria um pedido "só com o valor".
+            from apps.stores.services.sacola_da_casa import SacolaDaCasa, e_da_casa
+            if e_da_casa(store_payment.external_reference):
+                return SacolaDaCasa.aplicar_pagamento(store_payment)
+
             if order is None:
                 # Cobrança avulsa PAGA vira venda.
                 #
