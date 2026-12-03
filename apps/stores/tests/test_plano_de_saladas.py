@@ -209,10 +209,9 @@ class TestCheckout:
         assert pedido.discount == Decimal('199.95')
         assert PlanoDeSaladas.creditos(loja, TELEFONE) == []
 
-    def test_promocao_mais_barata_que_o_plano_cobra_a_promo_e_guarda_o_credito(self, loja, saladas):
-        """28/11, dono: na quinta a Queridinha sai por R$ 32,90; o assinante
-        pagou R$ 33,90 por salada. Gastar o crédito ali é perder dinheiro —
-        cobra a promoção e o crédito fica para outro dia."""
+    def test_promocao_mais_barata_que_o_plano_tambem_sai_pelo_plano(self, loja, saladas):
+        """03/12, dono reviu a regra de 28/11: crédito é salada paga — a salada
+        em promoção sai pelo plano e o pedido fica R$ 0."""
         from unittest.mock import PropertyMock, patch
         _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
 
@@ -220,9 +219,9 @@ class TestCheckout:
                           return_value=Decimal('32.90')):
             pedido = _pedir(loja, [(saladas['queridinha'], 1)])
 
-        assert 'plano_de_saladas' not in (pedido.metadata or {})
+        assert pedido.metadata['plano_de_saladas']['saladas'] == 1
         [plano] = PlanoDeSaladas.creditos(loja, TELEFONE)
-        assert plano['restantes'] == 15
+        assert plano['restantes'] == 14
 
     def test_promocao_acima_do_preco_do_plano_usa_o_credito(self, loja, saladas):
         from unittest.mock import PropertyMock, patch

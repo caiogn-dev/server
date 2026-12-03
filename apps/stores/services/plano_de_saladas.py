@@ -566,9 +566,7 @@ class PlanoDeSaladas:
                 continue
             normal = Decimal(str(item.product.price))
             preco = min(Decimal(str(item.unit_price)), normal)
-            # Promoção do dia = o preço de hoje abaixo do NORMAL. Salada barata
-            # sem promoção não é promoção (ALL Inclusive a 43,90 paga a Queridinha).
-            unidades.extend([(str(item.product_id), preco, preco < normal)] * int(item.quantity or 0))
+            unidades.extend([(str(item.product_id), preco)] * int(item.quantity or 0))
         unidades.sort(key=lambda u: u[1], reverse=True)
         return unidades
 
@@ -580,16 +578,12 @@ class PlanoDeSaladas:
         """
         sobra = {p.id: [p.restantes, p.premium_restantes] for p in planos}
         por_plano = {}
-        for produto_id, preco, *promo in unidades:
-            em_promocao = bool(promo and promo[0])
+        for produto_id, preco in unidades:
             for p in planos:
                 if produto_id not in p.sabores or sobra[p.id][0] <= 0:
                     continue
-                # Promoção do dia mais barata que a salada do plano: cobra a
-                # promoção e guarda o crédito (dono, 28/11) — gastar o crédito
-                # ali faria o assinante pagar mais caro que quem não assinou.
-                if em_promocao and preco < Decimal(str(p.preco_unitario or 0)):
-                    continue
+                # Crédito é salada paga: cobre a salada mesmo em promoção do dia
+                # (dono, 03/12: "o crédito fica guardado? a cobrança deveria ser 0").
                 e_premium = produto_id in (p.premium or [])
                 if e_premium and sobra[p.id][1] <= 0:
                     continue
