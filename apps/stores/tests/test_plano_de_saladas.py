@@ -234,6 +234,18 @@ class TestCheckout:
 
         assert pedido.metadata['plano_de_saladas']['saladas'] == 1
 
+    def test_all_inclusive_usa_o_credito_na_salada_mais_barata_que_o_plano(self, loja, saladas):
+        """02/12, dono: "peguei o ALL Inclusive e só entraram Camarão, Tilápia e
+        Salmão". A Queridinha custa 39,99 SEM promoção e o ALL saiu a 43,90 por
+        salada: isso não é promoção do dia, é o plano valendo a faixa inteira.
+        Só guarda o crédito quando a salada está EM PROMOÇÃO abaixo do plano."""
+        _comprar(loja, 'mensal', 'all', [])
+
+        pedido = _pedir(loja, [(saladas['queridinha'], 1)])
+
+        assert pedido.metadata['plano_de_saladas']['saladas'] == 1
+        assert pedido.discount == Decimal('39.99')
+
     def test_creditos_dizem_quanto_custou_cada_salada(self, loja, saladas):
         _comprar(loja, 'mensal', 'classico', [str(saladas['queridinha'].id)])
         [plano] = PlanoDeSaladas.creditos(loja, TELEFONE)
