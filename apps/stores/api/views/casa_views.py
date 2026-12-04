@@ -32,6 +32,8 @@ class CasaView(APIView):
                 }
                 for s in lojas
             ] if recebe else [],
+            # Formas da sacola: as da loja que recebe (PIX e cartão online).
+            'pagamento': SacolaDaCasa.formas(recebe),
         })
 
 
@@ -58,6 +60,8 @@ class CasaCheckoutView(StoreCheckoutView):
                 delivery_data=self._extract_delivery_data(request, metodo),
                 notes=str(request.data.get('customer_notes') or request.data.get('notes') or '')[:500],
                 telefone_verificado=telefone_comprovado(request, customer.get('phone') or ''),
+                payment_method=self._resolve_payment_method(request.data.get('payment_method') or 'pix'),
+                payment=self._build_payment_payload(request),
             )
         except (SacolaInvalida, ValueError) as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -69,3 +73,17 @@ class CasaCheckoutView(StoreCheckoutView):
         for p in resultado['pedidos']:
             p['total'] = str(p['total'])
         return Response(resultado, status=status.HTTP_201_CREATED)
+
+
+class CasaPagamentoView(APIView):
+    """GET ?token=<access_token de um dos pedidos> — PIX e situação da casa."""
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicWriteThrottle]
+
+    def get(self, request, store_slug, casa_id):
+        from apps.stores.services.sacola_da_casa import SacolaDaCasa
+
+        situacao = SacolaDaCasa.situacao(str(casa_id)[:32], str(request.query_params.get('token') or ''))
+        if situacao is None:
+            return Response({'error': 'Pedido não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(situacao)

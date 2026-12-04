@@ -67,6 +67,15 @@ def sacolas(casa):
 CLIENTE = {'name': 'Ana', 'email': '', 'phone': TELEFONE, 'cpf': ''}
 
 
+FORMAS = {'formas': ['pix', 'credit_card'], 'mp_public_key': 'APP_USR-pub'}
+
+
+@pytest.fixture(autouse=True)
+def _formas_da_casa():
+    with patch.object(SacolaDaCasa, 'formas', return_value=FORMAS):
+        yield
+
+
 def _fechar(loja, partes, metodo='pickup', fee=None):
     pix = {'success': True, 'payment_id': 'mp-1', 'pix_code': '000201...', 'pix_qr_code': 'qr'}
     entrega = {'method': metodo, 'address': {'street': 'Rua 1'}} if metodo == 'delivery' else {'method': 'pickup'}
@@ -131,6 +140,59 @@ class TestFechar:
         assert not StoreOrder.objects.exists()
 
 
+class TestPixQueNaoSai:
+    def test_pix_que_falha_desfaz_os_pedidos(self, casa, sacolas):
+        with patch.object(CheckoutService, 'create_payment', return_value={'success': False, 'error': 'x'}):
+            with pytest.raises(SacolaInvalida):
+                SacolaDaCasa.fechar(casa['agriao'], sacolas, customer_data=CLIENTE,
+                                    delivery_data={'method': 'pickup'})
+        assert not StoreOrder.objects.exists()
+
+
+CARTAO = {'token': 'tok', 'payment_method_id': 'master', 'installments': 1}
+
+
+def _no_cartao(casa, sacolas, resposta):
+    from apps.stores.services import mp_orders
+    with patch.object(CheckoutService, 'get_payment_credentials', return_value={'access_token': 'x'}), \
+            patch.object(mp_orders, 'cobra_comissao', return_value=False), \
+            patch.object(mp_orders, 'create_order', return_value=resposta) as mp:
+        r = SacolaDaCasa.fechar(casa['pastita'], sacolas, customer_data=CLIENTE,
+                                delivery_data={'method': 'pickup'},
+                                payment_method='credit_card', payment=CARTAO)
+    return r, mp
+
+
+class TestCartao:
+    APROVADO = (201, {'id': 'ORD1', 'status': 'processed', 'status_detail': 'accredited',
+                      'transactions': {'payments': [{'id': 'PAY1', 'status': 'processed',
+                                                     'status_detail': 'accredited'}]}})
+
+    def test_um_cartao_paga_todos_os_pedidos_na_loja_que_recebe(self, casa, sacolas):
+        r, mp = _no_cartao(casa, sacolas, self.APROVADO)
+        corpo = mp.call_args.args[1]
+        assert corpo['total_amount'] == '120.00'
+        assert corpo['external_reference'] == f"casa:{r['casa_id']}"
+        pedidos = StoreOrder.objects.filter(metadata__casa__id=r['casa_id'])
+        assert {p.payment_status for p in pedidos} == {StoreOrder.PaymentStatus.PAID}
+        cobranca = StorePayment.objects.get(external_reference=f"casa:{r['casa_id']}")
+        assert cobranca.store == casa['agriao'] and cobranca.amount == Decimal('120.00')
+
+    def test_cartao_recusado_nao_deixa_pedido(self, casa, sacolas):
+        recusado = (402, {'errors': [{'code': 'failed'}], 'status_detail': 'cc_rejected_insufficient_amount'})
+        with pytest.raises(SacolaInvalida):
+            _no_cartao(casa, sacolas, recusado)
+        assert not StoreOrder.objects.exists()
+
+    def test_forma_fora_da_loja_que_recebe_e_recusada(self, casa, sacolas):
+        with patch.object(SacolaDaCasa, 'formas', return_value={'formas': ['pix'], 'mp_public_key': ''}):
+            with pytest.raises(SacolaInvalida):
+                SacolaDaCasa.fechar(casa['agriao'], sacolas, customer_data=CLIENTE,
+                                    delivery_data={'method': 'pickup'},
+                                    payment_method='credit_card', payment=CARTAO)
+        assert not StoreOrder.objects.exists()
+
+
 class TestPagamento:
     def _cobranca(self, casa, r):
         return StorePayment.objects.create(
@@ -187,6 +249,28 @@ class TestApi:
         }, format='json')
         assert r.status_code == 400
         assert 'vazia' in r.json()['error']
+
+
+class TestTelaDoPix:
+    def test_token_de_um_pedido_ve_o_pix_e_os_irmaos(self, casa, sacolas):
+        from rest_framework.test import APIClient
+        r, _ = _fechar(casa['agriao'], sacolas)
+        token = r['pedidos'][0]['access_token']
+        resp = APIClient().get(f"/api/v1/stores/agriao/casa/pagamento/{r['casa_id']}/?token={token}")
+        assert resp.status_code == 200
+        corpo = resp.json()
+        assert corpo['pix_code'] == '000201...' and corpo['total'] == '120.00'
+        assert len(corpo['pedidos']) == 2 and corpo['pago'] is False
+
+    def test_sem_token_certo_nao_ve_nada(self, casa, sacolas):
+        from rest_framework.test import APIClient
+        r, _ = _fechar(casa['agriao'], sacolas)
+        resp = APIClient().get(f"/api/v1/stores/agriao/casa/pagamento/{r['casa_id']}/?token=chute")
+        assert resp.status_code == 404
+
+    def test_pix_nao_vai_no_pix_code_do_pedido(self, casa, sacolas):
+        r, _ = _fechar(casa['agriao'], sacolas)
+        assert set(StoreOrder.objects.values_list('pix_code', flat=True)) == {''}
 
 
 class TestComanda:

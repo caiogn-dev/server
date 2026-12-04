@@ -234,7 +234,7 @@ from .api.payment_views import (
 from .api.views.plano_views import (
     PlanoAssinanteAjusteView, PlanoAssinantesView, PlanoCompraView, PlanosView,
 )
-from .api.views.casa_views import CasaCheckoutView, CasaView
+from .api.views.casa_views import CasaCheckoutView, CasaPagamentoView, CasaView
 from .api.views.loyalty_views import (
     LoyaltyResgateManualView, LoyaltyImpactoView,
     LoyaltyStatusView, LoyaltyRedeemCheckView, LoyaltyAccountsView,
@@ -378,6 +378,7 @@ store_frontend_patterns = [
     path('planos/comprar/', PlanoCompraView.as_view(), name='store-planos-comprar'),
     path('casa/', CasaView.as_view(), name='store-casa'),
     path('casa/checkout/', CasaCheckoutView.as_view(), name='store-casa-checkout'),
+    path('casa/pagamento/<str:casa_id>/', CasaPagamentoView.as_view(), name='store-casa-pagamento'),
     path('planos/assinantes/', PlanoAssinantesView.as_view(), name='store-planos-assinantes'),
     path('planos/assinantes/<uuid:plano_id>/', PlanoAssinanteAjusteView.as_view(),
          name='store-planos-assinante-ajuste'),
