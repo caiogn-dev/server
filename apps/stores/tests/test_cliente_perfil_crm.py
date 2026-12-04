@@ -113,6 +113,18 @@ class TestPerfilCrm:
         assert linha['dias_sem_comprar'] is None
         assert linha['perfil'] == 'novo'
 
+    def test_intervalo_de_costume_e_a_media_entre_pedidos(self, api, loja, cliente):
+        # Ritmo do cliente (redesign 04/12): pediu há 30, 20 e 10 dias →
+        # costuma pedir a cada 10 dias. É a régua de "hora de pedir".
+        agora = timezone.now()
+        for d in (30, 20, 10):
+            _pedido(loja, cliente.user, 40, agora - timedelta(days=d))
+        assert _linha(api, loja, cliente)['intervalo_de_costume'] == 10
+
+    def test_um_pedido_so_nao_tem_costume(self, api, loja, cliente):
+        _pedido(loja, cliente.user, 40, timezone.now() - timedelta(days=5))
+        assert _linha(api, loja, cliente)['intervalo_de_costume'] is None
+
     @pytest.mark.parametrize('qtd,esperado', [(1, 'novo'), (2, 'ocasional'), (4, 'ocasional'), (5, 'vip')])
     def test_perfil_pelo_numero_de_pedidos(self, api, loja, cliente, qtd, esperado):
         agora = timezone.now()

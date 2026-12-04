@@ -1256,6 +1256,13 @@ def _anotar_crm(qs):
             .order_by('-_quando')
             .values('_quando')[:1]
         ),
+        # Primeira compra: com a última e o número de pedidos dá o intervalo
+        # de costume do cliente (ritmo, redesign de Clientes 04/12).
+        _primeira_compra=Subquery(
+            do_cliente.annotate(_quando=eixo_de_receita())
+            .order_by('_quando')
+            .values('_quando')[:1]
+        ),
     )
 
 

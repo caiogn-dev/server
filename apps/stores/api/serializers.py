@@ -1842,14 +1842,14 @@ class StoreCustomerSerializer(serializers.ModelSerializer):
             'addresses', 'default_address_index', 'default_address',
             'address_list',
             'total_orders', 'total_spent', 'last_order_at',
-            'gasto_real', 'pedidos_reais', 'dias_sem_comprar', 'perfil',
+            'gasto_real', 'pedidos_reais', 'dias_sem_comprar', 'intervalo_de_costume', 'perfil',
             'tags', 'notes',
             'accepts_marketing', 'marketing_opt_in_at',
             'created_at', 'updated_at', 'is_active'
         ]
         read_only_fields = [
             'id', 'store', 'user', 'total_orders', 'total_spent', 'last_order_at',
-            'gasto_real', 'pedidos_reais', 'dias_sem_comprar', 'perfil',
+            'gasto_real', 'pedidos_reais', 'dias_sem_comprar', 'intervalo_de_costume', 'perfil',
             'created_at', 'updated_at'
         ]
 
@@ -1866,7 +1866,23 @@ class StoreCustomerSerializer(serializers.ModelSerializer):
     gasto_real = serializers.SerializerMethodField()
     pedidos_reais = serializers.SerializerMethodField()
     dias_sem_comprar = serializers.SerializerMethodField()
+    intervalo_de_costume = serializers.SerializerMethodField()
     perfil = serializers.SerializerMethodField()
+
+    def get_intervalo_de_costume(self, obj):
+        """De quantos em quantos dias o cliente costuma pedir.
+
+        Média entre a primeira e a última compra. `None` com menos de 2
+        pedidos: um pedido só não tem ritmo. É a régua do "hora de pedir" —
+        20 dias sem pedir é normal para quem pede todo mês e alarme para quem
+        pede toda semana.
+        """
+        n = int(getattr(obj, '_pedidos_reais', 0) or 0)
+        primeira = getattr(obj, '_primeira_compra', None)
+        ultima = getattr(obj, '_ultima_compra', None)
+        if n < 2 or not primeira or not ultima:
+            return None
+        return max(1, round((ultima - primeira).total_seconds() / 86400 / (n - 1)))
 
     def get_gasto_real(self, obj):
         return float(getattr(obj, '_gasto_real', 0) or 0)
