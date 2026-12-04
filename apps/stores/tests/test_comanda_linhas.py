@@ -6,6 +6,8 @@ bytes. Teste puro, sem banco: o payload é o mesmo dict do print_service.
 """
 import copy
 
+import pytest
+
 from apps.stores.services import comanda_linhas as cl
 
 
@@ -62,7 +64,8 @@ def _junto(linhas):
 
 
 def _layout(**sobre):
-    layout = cl.layout_padrao()
+    # Estes testes cobrem o desenho clássico; o limpo tem os seus abaixo.
+    layout = {**cl.layout_padrao(), 'modelo': 'classico'}
     layout.update(sobre)
     return cl.validar_layout(layout)
 
@@ -277,3 +280,110 @@ class TestComanda99:
         grandes = [l['texto'] for l in linhas if l.get('altura_dupla')]
         assert any('iFood #4821' in t for t in grandes), grandes
         assert any('via iFood' in t for t in _textos(linhas))
+
+
+
+class TestModeloLimpo:
+    """03/12, dono: comanda igual à da 99 — número e nome grandes, modo na
+    caixa, rótulo/valor e o fecho "Cobrar do cliente"."""
+
+    def _limpo(self, **sobre):
+        return cl.validar_layout({**cl.layout_padrao(), **sobre})
+
+    def test_limpo_e_o_padrao(self):
+        assert cl.layout_padrao()['modelo'] == 'limpo'
+
+    def test_modelo_desconhecido_e_recusado(self):
+        with pytest.raises(cl.LayoutInvalido):
+            cl.validar_layout({**cl.layout_padrao(), 'modelo': 'xpto'})
+
+    def test_topo_tem_numero_nome_e_caixa_do_modo(self):
+        textos = _textos(cl.linhas_da_comanda(_payload(), self._limpo()))
+        assert '#5590' in textos[1:4] or any(t.strip() == '#5590' for t in textos)
+        assert any(t.strip() == 'Ana P.' for t in textos)
+        assert any('│' in t and 'Entrega' in t for t in textos)
+
+    def test_endereco_com_rotulo_a_esquerda(self):
+        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
+        assert any(l.startswith('Endereço') and l.endswith('Rua 10, nº 5') for l in junto.split('\n'))
+
+    def test_cobrar_do_cliente_quando_paga_na_porta(self):
+        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
+        assert 'Total do pedido' in junto
+        cobrar = [l for l in junto.split('\n') if l.startswith('Cobrar do cliente')]
+        assert cobrar and cobrar[0].endswith('R$ 46,61')
+
+    def test_pago_cobra_zero_e_diz_como_pagou(self):
+        p = _payload(order={'payment_status': 'paid', 'payment_method': 'pix'})
+        junto = _junto(cl.linhas_da_comanda(p, self._limpo()))
+        assert any(l.startswith('Pagamento via PIX') for l in junto.split('\n'))
+        assert [l for l in junto.split('\n') if l.startswith('Cobrar do cliente')][0].endswith('R$ 0,00')
+
+    def test_observacao_do_pedido_e_horario(self):
+        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
+        assert 'Observações do pedido' in junto and 'Tocar o interfone' in junto
+        assert 'Horário do pedido: 22 de out' in junto
+
+    def test_cabe_na_largura_em_32_e_48(self):
+        for colunas in (32, 48):
+            for l in cl.linhas_da_comanda(_payload(), self._limpo(colunas=colunas)):
+                limite = colunas // 2 if l.get('largura_dupla') else colunas
+                assert len(l['texto']) <= limite, (colunas, l['texto'])
+
+    def test_observacao_vem_antes_dos_itens(self):
+        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
+        assert junto.index('Observações do pedido') < junto.index('1x Salada Caesar')
+
+
+class TestLimpoNosApps:
+    """Pedido do iFood/99: as notas do integrador vão cada uma para o seu lugar."""
+
+    NOTAS = ('Ligar para 0800 705 3040 código 74149166 | Código de coleta: 5552 | '
+             'PIX PIX (pago online) R$ 46,67 | Cupom R$ 11,22 (iFood R$ 6,23 · loja R$ 4,99) | '
+             'CPF/CNPJ na nota: 07502546103')
+
+    def _ifood(self):
+        return _payload(
+            order={'source': 'ifood', 'numero_do_app': '8184', 'payment_method': 'ifood',
+                   'payment_status': 'paid', 'delivery_notes': self.NOTAS, 'coupon_code': ''},
+            customer={'name': 'MASTER TESTE', 'phone': '', 'pedidos': 0},
+            address_lines=['Q. 812 Sul Alameda 5, nº 1', 'Plano Diretor Sul', 'Palmas / TO / 00000000'],
+            totals={'subtotal': '44.90', 'discount': '11.22', 'delivery_fee': '12.00', 'total': '46.67',
+                    'descontos': [{'tipo': 'manual', 'rotulo': 'Desconto', 'valor': '11.22'}]},
+        )
+
+    def _linhas(self):
+        return _junto(cl.linhas_da_comanda(self._ifood(), cl.validar_layout(cl.layout_padrao()))).split('\n')
+
+    def test_codigo_de_coleta_em_destaque_e_nome_legivel(self):
+        linhas = self._linhas()
+        assert 'Código de coleta' in linhas and '#5552' in linhas
+        assert 'Master T.' in linhas and 'iFood #8184' in linhas
+
+    def test_cupom_por_patrocinador_e_forma(self):
+        linhas = self._linhas()
+        assert any(l.startswith('Cupom pago pelo iFood') and l.endswith('-R$ 6,23') for l in linhas)
+        assert any(l.startswith('Cupom pago pela loja') and l.endswith('-R$ 4,99') for l in linhas)
+        assert any(l.startswith('Pagamento via iFood · PIX') for l in linhas)
+
+    def test_notas_nao_viram_ref_no_endereco(self):
+        junto = '\n'.join(self._linhas())
+        assert 'Ref:' not in junto and '00000000' not in junto
+        assert 'Ligar para' in junto and '07502546103' in junto
+
+
+class TestLimpoSaladaMontada:
+    def _itens(self, details):
+        p = _payload(items=[{'type': 'item', 'qty': 1, 'name': 'Monte Sua Salada', 'unit_price': '54.54',
+                             'subtotal': '54.54', 'details': details, 'ingredients': [], 'prep': [], 'notes': ''}])
+        return _textos(cl.linhas_da_comanda(p, cl.validar_layout(cl.layout_padrao())))
+
+    def test_lista_corrida_do_ifood_vira_marcadores(self):
+        linhas = self._itens(['Mostarda e Mel, Batata rústica, Brócolis, Palmito'])
+        assert '   • Mostarda e Mel      • Batata rústica' in linhas
+
+    def test_papel_vira_titulo(self):
+        linhas = self._itens(['Base: Alface', 'Base: Rúcula', 'Proteína: Frango', 'Sem cebola'])
+        assert '   BASE' in linhas and '   PROTEÍNA' in linhas
+        assert any('• Alface' in l and '• Rúcula' in l for l in linhas)
+        assert any('Sem cebola' in l for l in linhas)
