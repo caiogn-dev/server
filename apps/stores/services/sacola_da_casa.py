@@ -62,8 +62,11 @@ class SacolaDaCasa:
         return next((s for s in lojas if s.slug == slug), None)
 
     @staticmethod
-    def _sacolas(lojas, partes):
-        """[(loja, carrinho)] das partes; recusa loja de fora e sacola vazia."""
+    def _sacolas(lojas, partes, usuario=None):
+        """[(loja, carrinho)] das partes; recusa loja de fora e sacola vazia.
+
+        Logada, a sacola de cada marca é a da CONTA (a do navegador entra nela),
+        igual ao checkout de uma marca só."""
         from apps.stores.services.cart_service import cart_service
 
         por_slug = {s.slug: s for s in lojas}
@@ -73,7 +76,8 @@ class SacolaDaCasa:
             if loja is None:
                 raise SacolaInvalida('Um dos produtos é de uma loja que não está nesta sacola.')
             chave = str(parte.get('sacola') or '').strip()
-            cart = cart_service.get_or_create_cart(loja, None, chave) if chave else None
+            logada = usuario if usuario is not None and usuario.is_authenticated else None
+            cart = cart_service.get_or_create_cart(loja, logada, chave) if (chave or logada) else None
             if cart is None or (not cart.items.exists() and not cart.combo_items.exists()):
                 raise SacolaInvalida(f'A sacola de {loja.name} está vazia.')
             escolhidas.append((loja, cart))
@@ -111,7 +115,7 @@ class SacolaDaCasa:
 
     @staticmethod
     def fechar(loja, partes, customer_data, delivery_data, notes='', telefone_verificado=False,
-               payment_method='pix', payment=None) -> dict:
+               payment_method='pix', payment=None, usuario=None) -> dict:
         """Cria um pedido por marca + UMA cobrança (PIX ou cartão) na loja que recebe."""
         from apps.stores.services.checkout_service import CheckoutService
 
@@ -122,7 +126,7 @@ class SacolaDaCasa:
         metodo = 'credit_card' if payment_method in CARTAO else 'pix'
         if metodo not in SacolaDaCasa.formas(recebe)['formas']:
             raise SacolaInvalida('Forma de pagamento indisponível nesta sacola.')
-        sacolas = SacolaDaCasa._sacolas(lojas, partes)
+        sacolas = SacolaDaCasa._sacolas(lojas, partes, usuario)
         frete = SacolaDaCasa._frete(loja, delivery_data)  # HTTP fora da transação
 
         casa_id = uuid.uuid4().hex[:16]

@@ -321,3 +321,21 @@ class TestLembreteDePix:
         assert lembrete.call_count == 0
         assert set(StoreOrder.objects.filter(metadata__casa__id=r['casa_id'])
                    .values_list('status', flat=True)) == {'cancelled'}
+
+
+class TestClienteLogada:
+    """Logada (código do WhatsApp), a sacola de cada marca fica na CONTA dela,
+    não na chave do navegador: o fechamento tem de achar as duas."""
+
+    def test_sacolas_da_conta_fecham_a_casa(self, casa):
+        ana = User.objects.create_user(username='ana-logada', password='x')
+        for slug, nome, preco in (('agriao', 'Frango', '30.00'), ('pastita', 'Lasanha', '45.00')):
+            cart = StoreCart.objects.create(store=casa[slug], user=ana)
+            StoreCartItem.objects.create(cart=cart, product=_produto(casa[slug], nome, preco), quantity=1)
+        partes = [{'loja': 'agriao', 'sacola': 'k-nova-agriao'}, {'loja': 'pastita', 'sacola': 'k-nova-pastita'}]
+        pix = {'success': True, 'payment_id': 'mp-1', 'pix_code': '000201...', 'pix_qr_code': 'qr'}
+        with patch.object(CheckoutService, 'create_payment', return_value=pix):
+            r = SacolaDaCasa.fechar(casa['agriao'], partes, customer_data=CLIENTE,
+                                    delivery_data={'method': 'pickup'}, usuario=ana)
+        assert r['total'] == Decimal('75.00')
+        assert len(r['pedidos']) == 2

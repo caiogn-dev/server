@@ -62,6 +62,7 @@ class CasaCheckoutView(StoreCheckoutView):
                 telefone_verificado=telefone_comprovado(request, customer.get('phone') or ''),
                 payment_method=self._resolve_payment_method(request.data.get('payment_method') or 'pix'),
                 payment=self._build_payment_payload(request),
+                usuario=request.user,
             )
         except (SacolaInvalida, ValueError) as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
