@@ -207,7 +207,7 @@ class TestBlocos:
         assert not [l for l in linhas if l['tipo'] == 'separador']
 
     def test_bloco_desligado_nao_sai(self):
-        layout = cl.layout_padrao()
+        layout = {**cl.layout_padrao(), 'modelo': 'classico'}
         for b in layout['blocos']:
             if b['id'] in ('pagamento', 'codigo_barras'):
                 b['ligado'] = False
@@ -284,55 +284,98 @@ class TestComanda99:
 
 
 class TestModeloLimpo:
-    """03/12, dono: comanda igual à da 99 — número e nome grandes, modo na
-    caixa, rótulo/valor e o fecho "Cobrar do cliente"."""
+    """04/12, dono: "centraliza, nome grande em cima, número embaixo; título
+    em cima e o conteúdo embaixo, nada nos cantos"."""
 
     def _limpo(self, **sobre):
         return cl.validar_layout({**cl.layout_padrao(), **sobre})
 
-    def test_limpo_e_o_padrao(self):
-        assert cl.layout_padrao()['modelo'] == 'limpo'
+    def _linhas(self, payload=None, **sobre):
+        return cl.linhas_da_comanda(payload or _payload(), self._limpo(**sobre))
 
-    def test_modelo_desconhecido_e_recusado(self):
+    def test_limpo_e_fonte_propria_sao_o_padrao(self):
+        assert cl.layout_padrao()['modelo'] == 'limpo'
+        assert cl.layout_padrao()['fonte'] == 'propria'
+
+    def test_modelo_ou_fonte_desconhecidos_sao_recusados(self):
         with pytest.raises(cl.LayoutInvalido):
             cl.validar_layout({**cl.layout_padrao(), 'modelo': 'xpto'})
+        with pytest.raises(cl.LayoutInvalido):
+            cl.validar_layout({**cl.layout_padrao(), 'fonte': 'comic'})
 
-    def test_topo_tem_numero_nome_e_caixa_do_modo(self):
-        textos = _textos(cl.linhas_da_comanda(_payload(), self._limpo()))
-        assert '#5590' in textos[1:4] or any(t.strip() == '#5590' for t in textos)
-        assert any(t.strip() == 'Ana P.' for t in textos)
-        assert any('│' in t and 'Entrega' in t for t in textos)
+    def test_nome_triplo_antes_do_numero(self):
+        linhas = self._linhas()
+        textos = [l['texto'].strip() for l in linhas]
+        nome, numero = textos.index('Ana P.'), textos.index('Pedido #5590')
+        assert nome < numero
+        assert linhas[nome].get('escala') == 3 and linhas[nome]['alinhar'] == 'centro'
+        assert linhas[numero]['largura_dupla'] and linhas[numero]['altura_dupla']
+        assert any('│' in t and 'ENTREGA' in t for t in textos)
 
-    def test_endereco_com_rotulo_a_esquerda(self):
-        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
-        assert any(l.startswith('Endereço') and l.endswith('Rua 10, nº 5') for l in junto.split('\n'))
+    def test_nome_longo_desce_de_tamanho_e_cabe(self):
+        p = _payload(customer={'name': 'Maximiliano Albuquerque', 'phone': '', 'pedidos': 0})
+        for colunas in (32, 48):
+            for l in self._linhas(p, colunas=colunas):
+                limite = colunas // (l.get('escala') or (2 if l.get('largura_dupla') else 1))
+                assert len(l['texto']) <= limite, (colunas, l['texto'])
 
-    def test_cobrar_do_cliente_quando_paga_na_porta(self):
-        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
-        assert 'Total do pedido' in junto
-        cobrar = [l for l in junto.split('\n') if l.startswith('Cobrar do cliente')]
-        assert cobrar and cobrar[0].endswith('R$ 46,61')
+    def test_titulo_em_cima_conteudo_centrado_embaixo(self):
+        linhas = self._linhas()
+        textos = [l['texto'] for l in linhas]
+        for titulo, conteudo in (('CLIENTE', 'Ana Paula'), ('ENDEREÇO', 'Rua 10, nº 5')):
+            i = textos.index(titulo)
+            assert linhas[i].get('rotulo') and linhas[i]['alinhar'] == 'centro'
+            assert textos[i + 1] == conteudo and linhas[i + 1]['alinhar'] == 'centro'
 
-    def test_pago_cobra_zero_e_diz_como_pagou(self):
+    def test_nada_encostado_nos_cantos(self):
+        # Fora a moldura e a régua, nenhuma linha de texto vai à esquerda.
+        for l in self._linhas():
+            if l['tipo'] == 'texto' and not l.get('pares_modo') == 'metades' and l['texto'].strip():
+                assert l['alinhar'] == 'centro', l['texto']
+
+    def test_cobrar_grande_quando_paga_na_porta(self):
+        linhas = self._linhas()
+        cobrar = [l for l in linhas if 'COBRAR R$ 46,61' in l['texto']]
+        assert cobrar and cobrar[0]['invertido'] and cobrar[0]['largura_dupla']
+        assert 'TOTAL DO PEDIDO' in _textos(linhas)
+
+    def test_pago_nada_a_cobrar_e_diz_como_pagou(self):
         p = _payload(order={'payment_status': 'paid', 'payment_method': 'pix'})
-        junto = _junto(cl.linhas_da_comanda(p, self._limpo()))
-        assert any(l.startswith('Pagamento via PIX') for l in junto.split('\n'))
-        assert [l for l in junto.split('\n') if l.startswith('Cobrar do cliente')][0].endswith('R$ 0,00')
+        junto = _junto(self._linhas(p))
+        assert 'Pago · PIX' in junto and 'NADA A COBRAR' in junto and 'COBRAR R$' not in junto
+
+    def test_troco_sai_no_fecho(self):
+        p = _payload(order={'payment_method': 'cash', 'change_for': '100.00'})
+        junto = _junto(self._linhas(p))
+        assert 'Troco para R$ 100,00' in junto and 'LEVAR R$ 53,39 DE TROCO' in junto
 
     def test_observacao_do_pedido_e_horario(self):
-        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
-        assert 'Observações do pedido' in junto and 'Tocar o interfone' in junto
-        assert 'Horário do pedido: 22 de out' in junto
+        junto = _junto(self._linhas())
+        assert 'OBSERVAÇÕES DO PEDIDO' in junto and 'Tocar o interfone' in junto
+        assert 'Pedido feito 22/out' in junto
 
     def test_cabe_na_largura_em_32_e_48(self):
         for colunas in (32, 48):
-            for l in cl.linhas_da_comanda(_payload(), self._limpo(colunas=colunas)):
-                limite = colunas // 2 if l.get('largura_dupla') else colunas
+            for l in self._linhas(colunas=colunas):
+                limite = colunas // (l.get('escala') or (2 if l.get('largura_dupla') else 1))
                 assert len(l['texto']) <= limite, (colunas, l['texto'])
 
     def test_observacao_vem_antes_dos_itens(self):
-        junto = _junto(cl.linhas_da_comanda(_payload(), self._limpo()))
-        assert junto.index('Observações do pedido') < junto.index('1x Salada Caesar')
+        junto = _junto(self._linhas())
+        assert junto.index('OBSERVAÇÕES DO PEDIDO') < junto.index('1x Salada Caesar')
+
+    def test_itens_grandes_dobra_a_largura_do_item(self):
+        normal = next(l for l in self._linhas() if l['texto'].startswith('1x Salada Caesar'))
+        assert normal['altura_dupla'] and not normal['largura_dupla']
+        grande = next(l for l in self._linhas(itens_grandes=True) if l['texto'].startswith('1x Salada'))
+        assert grande['largura_dupla'] and grande['altura_dupla']
+
+    def test_cozinha_sem_totais_ainda_cobra(self):
+        lay = cl.layout_da_cozinha(self._limpo())
+        junto = _junto(cl.linhas_da_comanda(_payload(), lay))
+        # Via da cozinha: sem preço, sem total, sem cobrança — mas no desenho novo.
+        assert 'R$' not in junto and 'TOTAL DO PEDIDO' not in junto
+        assert '1x Salada Caesar' in junto and 'Ana P.' in junto
 
 
 class TestLimpoNosApps:
@@ -352,38 +395,46 @@ class TestLimpoNosApps:
                     'descontos': [{'tipo': 'manual', 'rotulo': 'Desconto', 'valor': '11.22'}]},
         )
 
+    def _cru(self):
+        return cl.linhas_da_comanda(self._ifood(), cl.validar_layout(cl.layout_padrao()))
+
     def _linhas(self):
-        return _junto(cl.linhas_da_comanda(self._ifood(), cl.validar_layout(cl.layout_padrao()))).split('\n')
+        return [t.strip() for t in _textos(self._cru())]
 
     def test_codigo_de_coleta_em_destaque_e_nome_legivel(self):
         linhas = self._linhas()
-        assert 'Código de coleta' in linhas and '#5552' in linhas
-        assert 'Master T.' in linhas and 'iFood #8184' in linhas
+        assert 'CÓDIGO DE COLETA' in linhas
+        codigo = next(l for l in self._cru() if l['texto'].strip() == '5552')
+        assert codigo.get('escala') == 3
+        assert 'Master T.' in linhas and 'iFood #8184' in linhas and 'Master Teste' in linhas
 
     def test_cupom_por_patrocinador_e_forma(self):
         linhas = self._linhas()
-        assert any(l.startswith('Cupom pago pelo iFood') and l.endswith('-R$ 6,23') for l in linhas)
-        assert any(l.startswith('Cupom pago pela loja') and l.endswith('-R$ 4,99') for l in linhas)
-        assert any(l.startswith('Pagamento via iFood · PIX') for l in linhas)
+        assert 'Cupom pago pelo iFood  -R$ 6,23' in linhas
+        assert 'Cupom pago pela loja  -R$ 4,99' in linhas
+        assert 'Pago · iFood · PIX' in linhas
 
     def test_notas_nao_viram_ref_no_endereco(self):
         junto = '\n'.join(self._linhas())
         assert 'Ref:' not in junto and '00000000' not in junto
-        assert 'Ligar para' in junto and '07502546103' in junto
+        assert 'Ligar: 0800 705 3040' in junto and 'CPF na nota: 07502546103' in junto
 
 
 class TestLimpoSaladaMontada:
-    def _itens(self, details):
+    def _cru(self, details):
         p = _payload(items=[{'type': 'item', 'qty': 1, 'name': 'Monte Sua Salada', 'unit_price': '54.54',
                              'subtotal': '54.54', 'details': details, 'ingredients': [], 'prep': [], 'notes': ''}])
-        return _textos(cl.linhas_da_comanda(p, cl.validar_layout(cl.layout_padrao())))
+        return cl.linhas_da_comanda(p, cl.validar_layout(cl.layout_padrao()))
 
-    def test_lista_corrida_do_ifood_vira_marcadores(self):
-        linhas = self._itens(['Mostarda e Mel, Batata rústica, Brócolis, Palmito'])
-        assert '   • Mostarda e Mel      • Batata rústica' in linhas
+    def test_lista_corrida_do_ifood_vira_marcadores_em_duas_metades(self):
+        linhas = self._cru(['Mostarda e Mel, Batata rústica, Brócolis, Palmito'])
+        pares = [l['pares'] for l in linhas if l.get('pares_modo') == 'metades']
+        assert pares == [['• Mostarda e Mel', '• Batata rústica'], ['• Brócolis', '• Palmito']]
 
-    def test_papel_vira_titulo(self):
-        linhas = self._itens(['Base: Alface', 'Base: Rúcula', 'Proteína: Frango', 'Sem cebola'])
-        assert '   BASE' in linhas and '   PROTEÍNA' in linhas
-        assert any('• Alface' in l and '• Rúcula' in l for l in linhas)
-        assert any('Sem cebola' in l for l in linhas)
+    def test_papel_vira_titulo_e_remocao_vira_faixa(self):
+        linhas = self._cru(['Base: Alface', 'Base: Rúcula', 'Proteína: Frango', 'Sem cebola'])
+        textos = [l['texto'].strip() for l in linhas]
+        assert 'BASE' in textos and 'PROTEÍNA' in textos
+        assert ['• Alface', '• Rúcula'] in [l.get('pares') for l in linhas]
+        faixa = next(l for l in linhas if l['texto'].strip() == 'SEM CEBOLA')
+        assert faixa['invertido']

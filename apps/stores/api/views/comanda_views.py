@@ -4,6 +4,7 @@ Contrato §4 em docs/comanda-no-servidor.md. O layout mora em
 `Store.metadata['comanda']`; a prévia devolve as MESMAS linhas que viram
 bytes na impressora, então o painel desenha exatamente o que vai sair.
 """
+import logging
 import uuid
 
 from django.shortcuts import get_object_or_404
@@ -17,10 +18,13 @@ from apps.core.permissions import user_can_access_store
 from apps.stores.models import Store, StoreOrder, StorePrintAgent, StorePrintJob
 from apps.stores.services import comanda_linhas
 from apps.stores.services.comanda_escpos import escpos_b64_da_comanda
+from apps.stores.services.comanda_imagem import png_da_comanda
 # Módulo, não a função: lida na hora da chamada (patch em teste vale aqui).
 from apps.stores.services import print_service
 from apps.stores.services.print_service import TEMPLATES_COM_ESCPOS, payload_do_pedido
 from ..serializers import StorePrintJobSerializer
+
+logger = logging.getLogger(__name__)
 
 
 class _DaComanda(APIView):
@@ -91,11 +95,19 @@ class ComandaPreviaView(_DaComanda):
             payload = payload_do_pedido(pedido, template=template)
         else:
             payload = {**comanda_linhas.pedido_de_exemplo(loja), 'template': template}
-        return Response({
-            'linhas': comanda_linhas.linhas_da_comanda(payload, layout),
+        linhas = comanda_linhas.linhas_da_comanda(payload, layout)
+        resposta = {
+            'linhas': linhas,
             'colunas': layout['colunas'],
             'pedido': payload['order']['order_number'],
-        })
+        }
+        if layout.get('fonte') == 'propria':
+            # O papel sai como imagem: a prévia mostra a MESMA imagem.
+            try:
+                resposta['imagem'] = png_da_comanda(linhas, layout['colunas'])
+            except Exception:  # noqa: BLE001 — a prévia em texto ainda serve
+                logger.exception('Prévia em imagem da comanda falhou')
+        return Response(resposta)
 
 
 class ComandaImprimirTesteView(_DaComanda):

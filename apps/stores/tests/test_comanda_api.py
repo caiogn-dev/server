@@ -95,6 +95,12 @@ class PreviaTests(Base):
         self.assertEqual(resp.json()['pedido'], 'CE-ESCOLHIDO')
         self.assertEqual(resp.json()['colunas'], 32)
 
+    def test_fonte_propria_manda_a_imagem_do_papel(self):
+        resp = self.client.post(self.url + 'previa/', {}, format='json')
+        self.assertTrue(resp.json()['imagem'].startswith('data:image/png;base64,'))
+        resp = self.client.post(self.url + 'previa/', {'layout': {**cl.layout_padrao(), 'fonte': 'impressora'}}, format='json')
+        self.assertNotIn('imagem', resp.json())
+
     def test_pedido_de_outra_loja_nao_vaza(self):
         outro_dono = User.objects.create_user(username='od', email='od@t.local', password='x')
         outra = Store.objects.create(name='Outra', slug='outra2-cmdapi', owner=outro_dono, status='active')

@@ -56,7 +56,12 @@ def _codigo_barras(texto: str) -> bytes:
 
 
 def _linha_de_texto(linha: dict) -> bytes:
-    tamanho = (0x10 if linha.get('largura_dupla') else 0) | (0x01 if linha.get('altura_dupla') else 0)
+    escala = int(linha.get('escala') or 1)
+    if escala >= 3:
+        # GS ! n: largura nos 4 bits altos, altura nos baixos (0 = 1x … 7 = 8x).
+        tamanho = ((escala - 1) << 4) | (escala - 1)
+    else:
+        tamanho = (0x10 if linha.get('largura_dupla') else 0) | (0x01 if linha.get('altura_dupla') else 0)
     saida = _alinhar(linha.get('alinhar') or 'esquerda')
     if linha.get('negrito'):
         saida += bytes([ESC, 0x45, 1])
@@ -75,10 +80,35 @@ def _linha_de_texto(linha: dict) -> bytes:
     return saida
 
 
-def bytes_da_comanda(linhas: list[dict], colunas: int) -> bytes:
+def _linha_nativa(linha: dict) -> bytes:
+    tipo = linha.get('tipo') or 'texto'
+    if tipo == 'espaco':
+        return LF
+    if tipo == 'corte':
+        return LF * 3 + CORTE
+    if tipo == 'codigo_barras':
+        return _codigo_barras(linha.get('texto'))
+    if tipo == 'logo':
+        return _logo(linha.get('logo') or {})
+    return _linha_de_texto(linha)
+
+
+def bytes_da_comanda(linhas: list[dict], colunas: int, fonte: str = 'impressora') -> bytes:
     """Uma via. `colunas` já está embutida no texto das linhas; fica na
-    assinatura do contrato para quem quiser conferir largura."""
+    assinatura do contrato para quem quiser conferir largura.
+
+    fonte='propria': o texto sai desenhado (comanda_imagem, GS v 0); logo,
+    código de barras e corte continuam nativos."""
     saida = bytearray(INICIO + CODEPAGE_PC850)
+    if fonte == 'propria':
+        from apps.stores.services.comanda_imagem import bytes_raster, pedacos_para_impressao
+        try:
+            for pedaco in pedacos_para_impressao(linhas, colunas):
+                saida += _linha_nativa(pedaco) if isinstance(pedaco, dict) else bytes_raster(pedaco)
+            return bytes(saida)
+        except Exception:  # noqa: BLE001 — sem a imagem, a comanda sai em texto
+            logger.exception('Comanda em imagem falhou; saindo com a fonte da impressora')
+            saida = bytearray(INICIO + CODEPAGE_PC850)
     for linha in linhas:
         tipo = linha.get('tipo') or 'texto'
         if tipo == 'espaco':
@@ -98,5 +128,6 @@ def escpos_b64_da_comanda(payload: dict, layout: dict) -> str:
     """Base64 de todas as vias, pronto para `payload['escpos_b64']`."""
     from apps.stores.services.comanda_linhas import linhas_da_comanda
 
-    via = bytes_da_comanda(linhas_da_comanda(payload, layout), layout['colunas'])
+    via = bytes_da_comanda(linhas_da_comanda(payload, layout), layout['colunas'],
+                           layout.get('fonte') or 'impressora')
     return base64.b64encode(via * layout['vias']).decode('ascii')

@@ -31,10 +31,13 @@ SEPARADORES = ('tracejado', 'linha', 'espaco')
 COLUNAS = (48, 32)
 VIAS = (1, 2)
 MENSAGEM_MAX = 200
-# 'limpo' (03/12, dono: "igual à da 99, mais legível"): número e nome grandes
-# no topo, modo numa caixa, rótulo à esquerda e valor à direita, e o fecho
-# "Cobrar do cliente". 'classico' é o desenho de 22/10, mantido para quem quiser.
+# 'limpo' (04/12, dono: "centraliza, nome grande em cima, número embaixo"):
+# tudo centrado, título de cada bloco em cima e o conteúdo embaixo, nome do
+# cliente em tamanho triplo. 'classico' é o desenho de 22/10, mantido.
 MODELOS = ('limpo', 'classico')
+# 'propria': o papel sai como imagem (comanda_imagem), com a fonte Archivo —
+# letra maior e mais nítida que a da impressora. 'impressora': texto ESC/POS.
+FONTES = ('propria', 'impressora')
 
 _PADRAO = {
     'versao': 1,
@@ -46,6 +49,7 @@ _PADRAO = {
     'precos_nos_itens': True,
     'mensagem': '',
     'modelo': 'limpo',
+    'fonte': 'propria',
 }
 
 
@@ -107,6 +111,10 @@ def validar_layout(layout) -> dict:
         if layout['modelo'] not in MODELOS:
             raise LayoutInvalido(f'modelo precisa ser um de {MODELOS}')
         saida['modelo'] = layout['modelo']
+    if 'fonte' in layout:
+        if layout['fonte'] not in FONTES:
+            raise LayoutInvalido(f'fonte precisa ser uma de {FONTES}')
+        saida['fonte'] = layout['fonte']
     if 'mensagem' in layout:
         mensagem = str(layout['mensagem'] or '').strip()
         if len(mensagem) > MENSAGEM_MAX:
@@ -219,7 +227,9 @@ class _Papel:
         if len(esquerda) > cabe:
             esquerda = esquerda[:max(cabe - 1, 0)] + '.'
         espaco = max(1, largura - len(esquerda) - len(direita))
-        return _linha(esquerda + ' ' * espaco + direita, **estilo)
+        # `pares`: a imagem (fonte proporcional) alinha pelas pontas, não por espaços.
+        return {**_linha(esquerda + ' ' * espaco + direita, **estilo),
+                'pares': [esquerda.strip(), direita.strip()], 'pares_modo': 'pontas'}
 
     def separador(self, tipo: str) -> list[dict]:
         if tipo == 'espaco':
@@ -518,29 +528,41 @@ _MESES = ('jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 
 _MODO_LIMPO = {'delivery': 'Entrega', 'pickup': 'Retirada no balcão'}
 
 
+def _centro(p: _Papel, texto, escala: int = 1, **estilo) -> list[dict]:
+    """Texto centrado em 1x, 2x (largura+altura) ou 3x. As linhas 3x também
+    levam altura/largura dupla: quem não conhece `escala` vê ao menos 2x."""
+    if escala >= 2:
+        estilo = {**estilo, 'altura_dupla': True, 'largura_dupla': True}
+    extra = {'escala': escala} if escala >= 3 else {}
+    largura = max(1, p.colunas // escala)
+    return [{**_linha(parte, alinhar='centro', **estilo), **extra}
+            for parte in _quebra(texto, largura)]
+
+
+def _grande(p: _Papel, texto, escala: int, **estilo) -> list[dict]:
+    """O maior tamanho em que o texto cabe numa linha só (nome, número)."""
+    texto = str(texto or '').strip()
+    for tamanho in range(escala, 1, -1):
+        if len(texto) <= p.colunas // tamanho:
+            return _centro(p, texto, tamanho, **estilo)
+    return _centro(p, texto, 1, altura_dupla=True, **estilo)
+
+
+def _titulo(p: _Papel, texto: str) -> list[dict]:
+    """Título do bloco em cima ("CLIENTE"), conteúdo centrado embaixo."""
+    return [{**l, 'rotulo': True} for l in _centro(p, texto.upper(), negrito=True)]
+
+
 def _caixa(p: _Papel, texto: str, **estilo) -> list[dict]:
-    """Texto centrado numa moldura — o "Entrega da plataforma" da 99."""
+    """Texto centrado numa moldura (o modo do pedido). Na imagem, a moldura é
+    um retângulo de verdade: `caixa` marca topo, miolo e base."""
     largura = p.largura()
     miolo = largura - 4
-    linhas = [_linha('┌' + '─' * (largura - 2) + '┐', tipo='separador')]
+    linhas = [{**_linha('┌' + '─' * (largura - 2) + '┐', tipo='separador'), 'caixa': 'topo'}]
     for parte in _quebra(texto, miolo):
-        linhas.append(_linha('│ ' + parte.center(miolo) + ' │', alinhar='centro', **estilo))
-    linhas.append(_linha('└' + '─' * (largura - 2) + '┘', tipo='separador'))
-    return linhas
-
-
-def _rotulo_e_texto(p: _Papel, rotulo: str, partes: list, destaque: int | None = None) -> list[dict]:
-    """'Endereço' à esquerda e o texto alinhado à direita, linha a linha."""
-    largura = p.largura()
-    recuo = len(rotulo) + 2
-    linhas: list[dict] = []
-    primeira = True
-    for i, parte in enumerate(partes):
-        for pedaco in _quebra(str(parte), largura - recuo):
-            esquerda = rotulo if primeira else ''
-            primeira = False
-            linhas.append(_linha(esquerda.ljust(largura - len(pedaco)) + pedaco,
-                                 negrito=(i == destaque)))
+        linhas.append({**_linha('│ ' + parte.center(miolo) + ' │', alinhar='centro', **estilo),
+                       'caixa': 'miolo', 'texto_puro': parte})
+    linhas.append({**_linha('└' + '─' * (largura - 2) + '┘', tipo='separador'), 'caixa': 'base'})
     return linhas
 
 
@@ -551,7 +573,7 @@ def _quando(iso: str) -> str:
     if timezone.is_naive(momento):
         momento = timezone.make_aware(momento)
     local = timezone.localtime(momento)
-    return f'{local.day:02d} de {_MESES[local.month - 1]} {local:%H:%M}'
+    return f'{local.day:02d}/{_MESES[local.month - 1]} {local:%H:%M}'
 
 
 # Pedido de app: o integrador junta tudo em `delivery_notes` separado por " | "
@@ -608,48 +630,67 @@ def _notas_do_app(order: dict) -> dict:
     return saida
 
 
+def _nome_legivel(nome: str) -> str:
+    nome = str(nome or '').strip()
+    return nome.title() if nome.isupper() else nome  # iFood manda "MASTER TESTE"
+
+
+def _nome_curto(nome: str) -> str:
+    """Nome e inicial do sobrenome: cabe em tamanho triplo e não expõe à toa."""
+    pedacos = _nome_legivel(nome).split()
+    if len(pedacos) > 1:
+        return f'{pedacos[0]} {pedacos[-1][0]}.'
+    return pedacos[0] if pedacos else ''
+
+
+def _valor_centrado(p: _Papel, rotulo: str, valor: str, **estilo) -> dict:
+    """"Subtotal  R$ 54,54" no meio da linha, nada encostado nas bordas."""
+    texto = f'{rotulo}  {valor}'.strip()
+    if len(texto) > p.largura():
+        texto = texto[:p.largura()]
+    return {**_linha(texto, alinhar='centro', **estilo), 'pares': [rotulo, valor], 'pares_modo': 'centro'}
+
+
 def _limpo_cabecalho(p, payload, layout):
     loja = payload.get('store') or {}
     linhas = []
     logo = loja.get('logo_escpos')
     if isinstance(logo, dict) and logo.get('data') and logo.get('width') and logo.get('height'):
         linhas.append({**_linha('', alinhar='centro', tipo='logo'), 'logo': logo})
-    linhas += p.texto(str(loja.get('name') or 'Loja'), negrito=True)
+    linhas += _centro(p, str(loja.get('name') or 'Loja'), negrito=True, altura_dupla=True)
     return linhas
 
 
 def _limpo_numero(p, payload, layout):
+    """Nome do cliente ENORME, o número logo embaixo, o modo na caixa."""
     order = payload.get('order') or {}
     numero = str(order.get('order_number') or '')
     curto = _numero_curto(numero)
     prefixo = _PREFIXO_DO_APP.get(order.get('source') or '')
     if prefixo and order.get('numero_do_app'):
         curto = f"{prefixo} #{order['numero_do_app']}"
-    grande = {'negrito': True, 'altura_dupla': True, 'largura_dupla': True}
-    linhas = p.texto(curto, alinhar='centro', **grande)
-    nome = str((payload.get('customer') or {}).get('name') or '').strip()
-    if nome.isupper():
-        nome = nome.title()  # iFood manda "MASTER TESTE"
+    else:
+        curto = f'Pedido {curto}'
+    linhas: list[dict] = []
+    nome = _nome_curto((payload.get('customer') or {}).get('name'))
     if nome:
-        # Nome e sobrenome abreviado, como a 99: cabe grande e não expõe à toa.
-        pedacos = nome.split()
-        curto_nome = ' '.join(pedacos[:1] + [f'{pedacos[-1][0]}.'] if len(pedacos) > 1 else pedacos)
-        linhas += p.texto(curto_nome, alinhar='centro', negrito=True, altura_dupla=True)
+        linhas += _grande(p, nome, 3, negrito=True)
+    linhas += _grande(p, curto, 2, negrito=True)
     modo = (order.get('delivery_method') or 'delivery')
-    rotulo = _MODO_LIMPO.get(modo, 'Pagamento por link')
+    rotulo = _MODO_LIMPO.get(modo, 'Pagamento por link').upper()
     agendado = _agendamento(order.get('scheduled_for') or '')
     if agendado:
-        rotulo = f'{rotulo} · agendado {agendado}'
-    linhas += _caixa(p, rotulo, negrito=True)
+        rotulo = f'{rotulo} · AGENDADO {agendado}'
+    linhas += _caixa(p, rotulo, negrito=True, altura_dupla=True)
     codigo = _notas_do_app(order)['codigo']
     if codigo:
-        # O "Código de verificação" da 99: o entregador do app pede na porta.
-        linhas += p.texto(codigo[0], alinhar='centro', negrito=True)
-        linhas += p.texto(f'#{codigo[1]}', alinhar='centro', negrito=True, altura_dupla=True)
+        # O entregador do app pede este código na porta.
+        linhas += _titulo(p, codigo[0])
+        linhas += _grande(p, codigo[1], 3, negrito=True)
     canal = _CANAIS.get(order.get('source') or '', '')
     contexto = ' · '.join(filter(None, [f'Pedido {numero}' if numero else '', f'via {canal}' if canal else '']))
     if contexto:
-        linhas += p.texto(contexto, alinhar='centro')
+        linhas += _centro(p, contexto)
     return linhas
 
 
@@ -659,24 +700,25 @@ def _limpo_cliente(p, payload, layout):
         pedidos = int(cliente.get('pedidos'))
     except (TypeError, ValueError):
         pedidos = 0
+    app = _notas_do_app(payload.get('order') or {})
+    corpo: list[dict] = []
+    nome = _nome_legivel(cliente.get('name'))
+    if nome:
+        corpo += _centro(p, nome, negrito=True, altura_dupla=True)
+    if cliente.get('phone'):
+        corpo += _centro(p, str(cliente['phone']), negrito=True)
+    if app['contato']:
+        # Telefone virtual do app: é para LIGAR, não é o número do cliente.
+        corpo += _centro(p, f"Ligar: {app['contato']}")
+    if app['documento']:
+        corpo += _centro(p, f"CPF na nota: {app['documento']}")
+    if pedidos >= 2:
+        corpo += _centro(p, f'{pedidos}º pedido')
     linhas: list[dict] = []
     if pedidos == 1:
         linhas += p.faixa('1º PEDIDO · CLIENTE NOVO')
-    # O nome já está grande no topo; aqui só o que o entregador usa.
-    app = _notas_do_app(payload.get('order') or {})
-    partes = []
-    if cliente.get('phone'):
-        partes.append(str(cliente['phone']))
-
-    if pedidos >= 2:
-        partes.append(f'{pedidos}º pedido')
-    if partes:
-        linhas += _rotulo_e_texto(p, 'Cliente', partes)
-    if app['contato']:
-        # Telefone virtual do app: é para LIGAR, não é o número do cliente.
-        linhas += _rotulo_e_texto(p, 'Ligar para', [app['contato']])
-    if app['documento']:
-        linhas += _rotulo_e_texto(p, 'CPF na nota', [app['documento']])
+    if corpo:
+        linhas += _titulo(p, 'Cliente') + corpo
     return linhas
 
 
@@ -684,18 +726,26 @@ def _limpo_endereco(p, payload, layout):
     order = payload.get('order') or {}
     if (order.get('delivery_method') or 'delivery') != 'delivery':
         return []
-    partes = [re.sub(r'\s*/\s*0{8}$', '', str(x)) for x in (payload.get('address_lines') or []) if str(x).strip()]
+    partes = [re.sub(r'\s*/\s*0{8}$', '', str(x)).strip()
+              for x in (payload.get('address_lines') or []) if str(x).strip()]
+    if not partes:
+        return []
+    linhas = _titulo(p, 'Endereço')
+    # Rua e número grandes; a 2ª linha (complemento · bairro) em negrito:
+    # é o que o entregador procura.
+    linhas += _centro(p, partes[0], negrito=True, altura_dupla=True)
+    for i, parte in enumerate(partes[1:], start=1):
+        linhas += _centro(p, parte, negrito=(i == 1))
     for resto in _notas_do_app(order)['resto']:
-        partes.append(f'Ref: {resto}')
-    # A 2ª linha (complemento · bairro) é o que o entregador procura.
-    return _rotulo_e_texto(p, 'Endereço', partes, destaque=1) if partes else []
+        linhas += _centro(p, f'Ref: {resto}')
+    return linhas
 
 
 def _limpo_observacao(p, payload, layout):
     notas = str((payload.get('order') or {}).get('customer_notes') or '').strip()
     if not notas:
         return []
-    return [*p.texto('" Observações do pedido'), *p.texto(notas, negrito=True, altura_dupla=True)]
+    return [*_titulo(p, '“ Observações do pedido ”'), *_centro(p, notas, negrito=True, altura_dupla=True)]
 
 
 def _limpo_itens(p, payload, layout):
@@ -703,59 +753,69 @@ def _limpo_itens(p, payload, layout):
     if not itens:
         return []
     preparo = payload.get('template') == 'prep_ticket'
-    largura = p.largura()
-    linhas: list[dict] = []
+    unidades = sum(int(i.get('qty') or 1) for i in itens)
+    linhas: list[dict] = _titulo(p, f"{unidades} {'item' if unidades == 1 else 'itens'}")
     for n, item in enumerate(itens):
         if n:
             linhas.append(_linha('', tipo='espaco'))
-        cabeca = f"{item.get('qty') or 1}x "
-        preco = _dinheiro(item.get('subtotal')) if layout['precos_nos_itens'] else ''
-        estilo = {'negrito': True, 'altura_dupla': layout['itens_grandes']}
-        partes = _quebra(str(item.get('name') or ''), largura - len(cabeca) - (len(preco) + 1 if preco else 0))
-        primeira = cabeca + (partes[0] if partes else '')
-        linhas.append(p.duas_colunas(primeira, preco, **estilo) if preco else _linha(primeira, **estilo))
-        for resto in partes[1:]:
-            linhas.append(_linha(' ' * len(cabeca) + resto, **estilo))
+        nome = f"{item.get('qty') or 1}x {item.get('name') or ''}"
+        # Item é o que a cozinha lê de longe: letra alta sempre; "itens
+        # grandes" dobra também a largura.
+        estilo = {'negrito': True, 'altura_dupla': True}
+        if layout['itens_grandes']:
+            linhas += _centro(p, nome, 2, negrito=True)
+            if layout['precos_nos_itens']:
+                linhas += _centro(p, _dinheiro(item.get('subtotal')), 2, negrito=True)
+        elif layout['precos_nos_itens']:
+            preco = _dinheiro(item.get('subtotal'))
+            if len(nome) + 2 + len(preco) <= p.largura():
+                linhas.append(_valor_centrado(p, nome, preco, **estilo))
+            else:
+                linhas += _centro(p, nome, **estilo) + _centro(p, preco, **estilo)
+        else:
+            linhas += _centro(p, nome, **estilo)
         if preparo:
             for prep in item.get('prep') or []:
-                linhas += p.texto(str(prep), recuo=len(cabeca), negrito=str(prep).startswith('>>'))
-        linhas += _detalhes_limpos(p, item.get('details') or [], len(cabeca))
+                linhas += _centro(p, str(prep), negrito=str(prep).startswith('>>'))
+        linhas += _detalhes_limpos(p, item.get('details') or [])
         if item.get('notes'):
-            texto = f"OBS: {str(item['notes']).upper()}"
-            linhas += [_linha(f' {t} ', invertido=True, negrito=True) for t in _quebra(texto, largura - 2)]
+            linhas += p.faixa(f"OBS: {str(item['notes']).upper()}")
     return linhas
 
 
-def _marcadores(p: _Papel, nomes: list, recuo: int) -> list[dict]:
-    """Um ingrediente por marcador; em 80 mm, duas colunas quando cabem."""
-    largura = p.largura() - recuo
+def _marcadores(p: _Papel, nomes: list) -> list[dict]:
+    """Um ingrediente por marcador; em 80 mm, duas colunas quando cabem,
+    cada uma centrada na sua metade."""
     itens = [f'• {n}' for n in nomes if n]
-    meia = largura // 2
+    meia = p.largura() // 2
     if p.colunas >= 48 and itens and all(len(i) <= meia - 1 for i in itens):
-        pares = [itens[i:i + 2] for i in range(0, len(itens), 2)]
-        return [_linha((' ' * recuo + par[0].ljust(meia) + (par[1] if len(par) > 1 else '')).rstrip())
-                for par in pares]
+        linhas = []
+        for i in range(0, len(itens), 2):
+            par = itens[i:i + 2]
+            if len(par) == 1:
+                linhas.append(_linha(par[0], alinhar='centro'))
+            else:
+                linhas.append({**_linha((par[0].center(meia) + par[1].center(meia)).rstrip()),
+                               'pares': par, 'pares_modo': 'metades'})
+        return linhas
     linhas: list[dict] = []
     for item in itens:
-        partes = _quebra(item, largura)
-        linhas.append(_linha(' ' * recuo + partes[0]))
-        linhas += [_linha(' ' * (recuo + 2) + resto) for resto in partes[1:]]
+        linhas += _centro(p, item)
     return linhas
 
 
-def _detalhes_limpos(p: _Papel, detalhes: list, recuo: int) -> list[dict]:
+def _detalhes_limpos(p: _Papel, detalhes: list) -> list[dict]:
     """Monte sua salada legível: o papel ("Base", "Proteína") vira título e
     os ingredientes viram marcadores. A lista corrida do iFood ("Mostarda e
     Mel, Batata rústica, …") também vira marcadores."""
-    largura = p.largura()
     linhas: list[dict] = []
     grupos: list[tuple[str, list[str]]] = []
 
     def descarregar():
         for titulo, nomes in grupos:
             if titulo:
-                linhas.extend(p.texto(titulo.upper(), recuo=recuo, negrito=True))
-            linhas.extend(_marcadores(p, nomes, recuo))
+                linhas.extend(_centro(p, titulo.upper(), negrito=True))
+            linhas.extend(_marcadores(p, nomes))
         grupos.clear()
 
     for bruto in detalhes:
@@ -763,8 +823,7 @@ def _detalhes_limpos(p: _Papel, detalhes: list, recuo: int) -> list[dict]:
         texto = detalhe.strip()
         if _e_remocao(texto):
             descarregar()
-            linhas += [_linha(' ' * recuo + f' {t} ', invertido=True, negrito=True)
-                       for t in _quebra(texto, largura - recuo - 2)]
+            linhas += p.faixa(texto.upper())
             continue
         papel, _, resto = texto.partition(':')
         if resto.strip() and len(papel) <= 24 and not papel.strip().endswith(')'):
@@ -784,59 +843,78 @@ def _detalhes_limpos(p: _Papel, detalhes: list, recuo: int) -> list[dict]:
             grupos[-1][1].append(texto)
             continue
         descarregar()
-        linhas += p.texto(texto, recuo=recuo)
+        linhas += _centro(p, texto)
     descarregar()
     return linhas
 
 
+def _troco(p: _Papel, order: dict, total: Decimal) -> list[dict]:
+    # Troco: None = ninguém perguntou; 0 = cliente disse que não precisa.
+    troco_para = order.get('change_for')
+    if troco_para in (None, ''):
+        return []
+    if _dec(troco_para) == 0:
+        return _centro(p, 'Sem troco', negrito=True)
+    levar = order.get('change_due')
+    levar = _dec(levar) if levar not in (None, '') else max(Decimal('0'), _dec(troco_para) - total)
+    return [*_centro(p, f'Troco para {_dinheiro(troco_para)}', negrito=True),
+            *_centro(p, f'LEVAR {_dinheiro(levar)} DE TROCO', negrito=True, altura_dupla=True)]
+
+
 def _limpo_totais(p, payload, layout):
-    """Subtotal · ajustes · total · como pagou · quanto cobrar na porta."""
+    """Subtotal · ajustes · TOTAL grande · como pagou · quanto cobrar na porta."""
     totals = payload.get('totals') or {}
     order = payload.get('order') or {}
     total = _dec(totals.get('total'))
-    linhas = [p.duas_colunas('Subtotal', _dinheiro(totals.get('subtotal')))]
-    ajustes = []
+    linhas = [_valor_centrado(p, 'Subtotal', _dinheiro(totals.get('subtotal')))]
     if _dec(totals.get('delivery_fee')) > 0:
-        ajustes.append(p.duas_colunas('Taxa de entrega', _dinheiro(totals.get('delivery_fee'))))
+        linhas.append(_valor_centrado(p, 'Taxa de entrega', _dinheiro(totals.get('delivery_fee'))))
     if _dec(totals.get('voucher_fee')) > 0:
-        ajustes.append(p.duas_colunas('Acréscimo do vale', _dinheiro(totals.get('voucher_fee'))))
+        linhas.append(_valor_centrado(p, 'Acréscimo do vale', _dinheiro(totals.get('voucher_fee'))))
     app = _notas_do_app(order)
     soma_cupons = sum((v for _, v in app['cupons']), Decimal('0'))
     if app['cupons'] and soma_cupons == _dec(totals.get('discount')):
         # Quem pagou o cupom (iFood x loja) muda o repasse: linha por patrocinador.
         for rotulo, valor in app['cupons']:
-            ajustes.append(p.duas_colunas(rotulo, f'-{_dinheiro(valor)}'))
+            linhas.append(_valor_centrado(p, rotulo, f'-{_dinheiro(valor)}'))
     else:
         for esquerda, direita in _descontos(totals, order.get('coupon_code')):
-            ajustes.append(p.duas_colunas(esquerda, direita.replace('- ', '-')))
-    if ajustes:
-        linhas += p.separador(layout['separador']) + ajustes
+            linhas.append(_valor_centrado(p, esquerda, direita.replace('- ', '-')))
     linhas += p.separador(layout['separador'])
-    linhas.append(p.duas_colunas('Total do pedido', _dinheiro(total), negrito=True))
+    linhas += _titulo(p, 'Total do pedido')
+    linhas += _centro(p, _dinheiro(total), 2, negrito=True)
     metodo = order.get('payment_method') or ''
     forma = _FORMAS.get(metodo, metodo.upper() if metodo else '')
     pago = order.get('payment_status') == 'paid' or total <= 0 or metodo == 'sem_cobranca'
-    if pago and forma and total > 0:
-        via = f"{forma} · {app['forma']}" if app['forma'] and app['forma'].lower() != forma.lower() else forma
-        linhas.append(p.duas_colunas(f'Pagamento via {via}', _dinheiro(total)))
-    linhas += p.separador(layout['separador'])
-    cobrar = Decimal('0') if pago else total
-    linhas.append(p.duas_colunas('Cobrar do cliente', _dinheiro(cobrar), negrito=True,
-                                 altura_dupla=cobrar > 0))
+    if pago:
+        if forma and total > 0:
+            via = f"{forma} · {app['forma']}" if app['forma'] and app['forma'].lower() != forma.lower() else forma
+            linhas += _centro(p, f'Pago · {via}')
+        linhas += p.faixa('NADA A COBRAR', altura_dupla=True)
+        return linhas
+    linhas += p.faixa(f'COBRAR {_dinheiro(total)}', altura_dupla=True, largura_dupla=True)
+    if metodo == 'card_on_delivery':
+        forma = f'{forma} · levar maquininha'
+    if forma:
+        linhas += _centro(p, forma, negrito=True)
+    situacao = _SITUACAO.get(order.get('payment_status') or '')
+    if situacao:
+        linhas += _centro(p, situacao, negrito=True)
+    linhas += _troco(p, order, total)
     return linhas
 
 
 def _limpo_pagamento(p, payload, layout):
-    """Só o que muda a ação na porta: cobrar, maquininha, troco, falha.
-    Pago fica no fecho dos totais (Pagamento via …)."""
+    """Com os totais ligados, a cobrança sai lá no fecho (COBRAR, forma,
+    troco). Sem eles (via da cozinha), sai aqui o mínimo para a porta."""
+    totais_ligado = any(b['id'] == 'totais' and b['ligado'] for b in layout['blocos'])
+    if totais_ligado:
+        return []
     order = payload.get('order') or {}
-    totals = payload.get('totals') or {}
-    total = _dec(totals.get('total'))
+    total = _dec((payload.get('totals') or {}).get('total'))
     metodo = order.get('payment_method') or ''
     if order.get('payment_status') == 'paid' or total <= 0 or metodo == 'sem_cobranca':
-        totais_ligado = any(b['id'] == 'totais' and b['ligado'] for b in layout['blocos'])
-        # Cozinha sem totais ainda precisa saber que está pago.
-        return [] if totais_ligado else p.texto('PAGO', alinhar='centro', negrito=True)
+        return _centro(p, 'PAGO', negrito=True, altura_dupla=True)
     return _bloco_pagamento(p, payload, layout)
 
 
@@ -862,7 +940,7 @@ def linhas_da_comanda(payload: dict, layout: dict) -> list[dict]:
     desenho = {**_BLOCOS, **_BLOCOS_LIMPOS} if limpo else _BLOCOS
     ordem = list(layout['blocos'])
     if limpo:
-        # Como a 99: o recado do cliente vem ANTES dos itens — é lido por quem
+        # O recado do cliente vem ANTES dos itens — é lido por quem
         # monta, não por quem confere o total.
         ids = [b['id'] for b in ordem]
         if 'observacao' in ids and 'itens' in ids and ids.index('observacao') > ids.index('itens'):
@@ -884,7 +962,7 @@ def linhas_da_comanda(payload: dict, layout: dict) -> list[dict]:
     if limpo:
         feito = _quando((payload.get('order') or {}).get('created_at'))
         if feito:
-            linhas += p.texto(f'Horário do pedido: {feito}')
+            linhas += _centro(p, f'Pedido feito {feito}')
     linhas += p.texto(' · '.join(filter(None, [f'Impresso {hora}', loja])), alinhar='centro')
     linhas.append(_linha('', tipo='corte'))
     return linhas
