@@ -804,6 +804,9 @@ def _marcadores(p: _Papel, nomes: list) -> list[dict]:
     return linhas
 
 
+_PECA_DO_COMBO = re.compile(r'^(\d+)\s*x\s+(.+)$')
+
+
 def _detalhes_limpos(p: _Papel, detalhes: list) -> list[dict]:
     """Monte sua salada legível: o papel ("Base", "Proteína") vira título e
     os ingredientes viram marcadores. A lista corrida do iFood ("Mostarda e
@@ -813,6 +816,16 @@ def _detalhes_limpos(p: _Papel, detalhes: list) -> list[dict]:
 
     def descarregar():
         for titulo, nomes in grupos:
+            if nomes and all(_PECA_DO_COMBO.match(n) for n in nomes):
+                # Peça de combo ("1x Queridinha"): em pilha, à esquerda, e sem
+                # repetir o grupo quando ele tem o mesmo nome da peça (04/12).
+                repetido = all(_PECA_DO_COMBO.match(n).group(2).strip().lower() == titulo.strip().lower()
+                               for n in nomes)
+                if titulo and not repetido:
+                    linhas.extend(p.texto(f'{titulo}:', recuo=2))
+                for n in nomes:
+                    linhas.extend(p.texto(n, recuo=2, negrito=True))
+                continue
             if titulo:
                 linhas.extend(_centro(p, titulo.upper(), negrito=True))
             linhas.extend(_marcadores(p, nomes))

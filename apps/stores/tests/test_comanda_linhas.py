@@ -438,3 +438,23 @@ class TestLimpoSaladaMontada:
         assert ['• Alface', '• Rúcula'] in [l.get('pares') for l in linhas]
         faixa = next(l for l in linhas if l['texto'].strip() == 'SEM CEBOLA')
         assert faixa['invertido']
+
+
+class TestLimpoCombo:
+    def _cru(self, details):
+        p = _payload(items=[{'type': 'item', 'qty': 1, 'name': 'Combo: Queridinha + Especial Filé de Frango',
+                             'unit_price': '60', 'subtotal': '60', 'details': details,
+                             'ingredients': [], 'prep': [], 'notes': ''}])
+        return cl.linhas_da_comanda(p, cl.validar_layout(cl.layout_padrao()))
+
+    def test_pecas_em_pilha_sem_repetir_o_nome(self):
+        linhas = self._cru(['Queridinha:', '  1x Queridinha', 'Especial Filé de Frango:', '  1x Especial Filé de Frango'])
+        pecas = [l for l in linhas if l['texto'].strip() in ('1x Queridinha', '1x Especial Filé de Frango')]
+        assert [l['texto'] for l in pecas] == ['  1x Queridinha', '  1x Especial Filé de Frango']
+        assert all(l['alinhar'] == 'esquerda' and l['negrito'] for l in pecas)
+        textos = [l['texto'].strip() for l in linhas]
+        assert 'QUERIDINHA' not in textos and 'Queridinha:' not in textos
+
+    def test_grupo_com_nome_diferente_fica_em_cima(self):
+        textos = [l['texto'] for l in self._cru(['Molho:', '  1x Maracujá'])]
+        assert textos.index('  Molho:') + 1 == textos.index('  1x Maracujá')
