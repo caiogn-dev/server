@@ -268,6 +268,11 @@ class TestTelaDoPix:
         resp = APIClient().get(f"/api/v1/stores/agriao/casa/pagamento/{r['casa_id']}/?token=chute")
         assert resp.status_code == 404
 
+    def test_pedido_da_casa_guarda_a_forma_de_pagamento(self, casa, sacolas):
+        r, _ = _fechar(casa['agriao'], sacolas)
+        assert set(StoreOrder.objects.filter(metadata__casa__id=r['casa_id'])
+                   .values_list('payment_method', flat=True)) == {'pix'}
+
     def test_pix_nao_vai_no_pix_code_do_pedido(self, casa, sacolas):
         r, _ = _fechar(casa['agriao'], sacolas)
         assert set(StoreOrder.objects.values_list('pix_code', flat=True)) == {''}
@@ -286,3 +291,33 @@ class TestComanda:
         from apps.stores.services.print_service import build_order_print_payload
         pedido = StoreOrder.objects.create(store=casa['pastita'], customer_name='X', subtotal=10, total=10)
         assert 'ENTREGA JUNTO' not in build_order_print_payload(pedido)['order']['internal_notes']
+
+
+class TestLembreteDePix:
+    """Um PIX paga a casa inteira: lembrete por pedido repetiria a mesma
+    cobrança 2-3 vezes. Mas PIX da casa não pago vence em 24h como qualquer um."""
+
+    def _rodar(self):
+        from apps.whatsapp.tasks import automation_tasks
+        with patch.object(automation_tasks.send_payment_reminder, 'delay') as lembrete:
+            automation_tasks.check_pending_payments()
+        return lembrete
+
+    def _envelhecer(self, r, minutos):
+        from datetime import timedelta
+        from django.utils import timezone
+        StoreOrder.objects.filter(metadata__casa__id=r['casa_id']).update(
+            created_at=timezone.now() - timedelta(minutes=minutos))
+
+    def test_casa_nao_ganha_lembrete_por_pedido(self, casa, sacolas):
+        r, _ = _fechar(casa['agriao'], sacolas)
+        self._envelhecer(r, 32)
+        assert self._rodar().call_count == 0
+
+    def test_pix_da_casa_vencido_cancela_todos(self, casa, sacolas):
+        r, _ = _fechar(casa['agriao'], sacolas)
+        self._envelhecer(r, 25 * 60)
+        lembrete = self._rodar()
+        assert lembrete.call_count == 0
+        assert set(StoreOrder.objects.filter(metadata__casa__id=r['casa_id'])
+                   .values_list('status', flat=True)) == {'cancelled'}

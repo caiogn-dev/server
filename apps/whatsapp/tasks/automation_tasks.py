@@ -223,10 +223,14 @@ def check_pending_payments():
         payment_status='pending',
         payment_method='pix',
     ).exclude(id__in=whatsapp_order_ids)
+    # Sacola da casa: um PIX paga 2-3 pedidos; lembrete por pedido seria a
+    # mesma cobrança repetida para a cliente. Fica fora dos LEMBRETES, mas
+    # vence em 24h como qualquer PIX (senão ficaria pendente para sempre).
+    lembraveis = base_qs.exclude(metadata__has_key='casa')
 
     # Lembrete 1: criado há 30-35 min
     first_30 = list(
-        base_qs.filter(
+        lembraveis.filter(
             created_at__lte=now - timedelta(minutes=30),
             created_at__gt=now - timedelta(minutes=35),
         ).exclude(metadata__has_key='payment_reminder_first_sent')
@@ -239,7 +243,7 @@ def check_pending_payments():
 
     # Lembrete 2: criado há 2h-2h05
     second_2h = list(
-        base_qs.filter(
+        lembraveis.filter(
             created_at__lte=now - timedelta(hours=2),
             created_at__gt=now - timedelta(hours=2, minutes=5),
         ).exclude(metadata__has_key='payment_reminder_second_sent')
@@ -261,7 +265,7 @@ def check_pending_payments():
     )
     from apps.stores.services.order_service import OrderService
     for oid, meta in expired:
-        if not (meta or {}).get('payment_reminder_final_sent'):
+        if 'casa' not in (meta or {}) and not (meta or {}).get('payment_reminder_final_sent'):
             send_payment_reminder.delay(str(oid), 'final')
         # Pelo serviço, não por `.update()` cru: cancelar devolve estoque e cupom,
         # liquida o pagamento e dispara o aviso de cancelado (com trava). O

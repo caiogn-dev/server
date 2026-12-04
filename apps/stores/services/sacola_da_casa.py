@@ -141,7 +141,11 @@ class SacolaDaCasa:
                 p.metadata = {**(p.metadata or {}), 'casa': {
                     'id': casa_id, 'pedidos': numeros, 'recebe': recebe.slug,
                 }}
-                p.save(update_fields=['metadata', 'updated_at'])
+                # No checkout normal quem grava a forma é a cobrança do pedido;
+                # aqui a cobrança é da casa. Sem isto o pedido ficava sem forma
+                # no painel e o PIX vencido nunca era cancelado.
+                p.payment_method = metodo
+                p.save(update_fields=['metadata', 'payment_method', 'updated_at'])
 
             # A cobrança fica DENTRO da transação: PIX que não sai ou cartão
             # recusado desfaz os pedidos — sem isso a cozinha veria pedidos que
