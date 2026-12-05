@@ -1193,6 +1193,8 @@ class StoreOrderCreateItemSerializer(serializers.Serializer):
 
     # Produto OU combo (28/10): o painel não tinha como lançar combo no balcão.
     product_id = serializers.UUIDField(required=False)
+    # Tamanho/porção do produto (05/12: Tornedor 5 ou 10 pessoas).
+    variant_id = serializers.UUIDField(required=False, allow_null=True)
     combo_id = serializers.UUIDField(required=False)
     selections = serializers.DictField(required=False, default=dict)
     quantity = serializers.IntegerField(min_value=1)
@@ -1391,15 +1393,27 @@ class StoreOrderCreateSerializer(serializers.Serializer):
                 })
 
             quantity = item.get('quantity', 1)
+            variant = None
+            if item.get('variant_id'):
+                variant = StoreProductVariant.objects.filter(
+                    id=item['variant_id'], product=product, is_active=True,
+                ).first()
+                if variant is None:
+                    raise serializers.ValidationError({
+                        'items': f'Tamanho indisponível para {product.name}.'
+                    })
             # Promoção do dia: quem cobra lê `preco_vigente()`, nunca `price`.
             # O painel já mostrava R$ 30,75 e mandava só product_id+quantity —
-            # era AQUI que o pedido renascia com o valor cheio.
-            unit_price = product.preco_vigente() or Decimal('0.00')
+            # era AQUI que o pedido renascia com o valor cheio. Variante com
+            # preço próprio manda (mesma regra do carrinho, StoreCartItem.unit_price).
+            unit_price = (variant.price if variant is not None and variant.price
+                          else product.preco_vigente()) or Decimal('0.00')
             line_subtotal = unit_price * quantity
             subtotal += line_subtotal
 
             resolved_items.append({
                 'product': product,
+                'variant': variant,
                 'quantity': quantity,
                 'unit_price': unit_price,
                 'subtotal': line_subtotal,
@@ -1559,9 +1573,23 @@ class StoreOrderCreateSerializer(serializers.Serializer):
         # some do cardápio web E do bot, e a reposição parte do número negativo.
         # O select_for_update também fecha a corrida com um checkout web em voo.
         agrupado = {}
+        por_variante = {}
         for item in resolved_items:
-            if item['product'].track_stock:
+            if not item['product'].track_stock:
+                continue
+            # Com tamanho escolhido o estoque é o da variante (igual ao checkout).
+            if item['variant'] is not None:
+                por_variante[item['variant'].id] = por_variante.get(item['variant'].id, 0) + item['quantity']
+            else:
                 agrupado[item['product'].id] = agrupado.get(item['product'].id, 0) + item['quantity']
+        if por_variante:
+            for v in StoreProductVariant.objects.select_for_update().select_related('product').filter(
+                    id__in=list(por_variante)):
+                if not v.product.allow_backorder and v.stock_quantity < por_variante[v.id]:
+                    raise serializers.ValidationError({
+                        'items': f'Estoque insuficiente de {v.product.name} ({v.name}): '
+                                 f'disponível {v.stock_quantity}, pedido {por_variante[v.id]}'
+                    })
         if agrupado:
             travados = {
                 p.id: p
@@ -1580,10 +1608,10 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             StoreOrderItem.objects.create(
                 order=order,
                 product=item['product'],
-                variant=None,
+                variant=item['variant'],
                 product_name=item['product'].name,
-                variant_name='',
-                sku=item['product'].sku,
+                variant_name=item['variant'].name if item['variant'] else '',
+                sku=(item['variant'].sku if item['variant'] else '') or item['product'].sku,
                 unit_price=item['unit_price'],
                 quantity=item['quantity'],
                 subtotal=item['subtotal'],
@@ -1593,7 +1621,11 @@ class StoreOrderCreateSerializer(serializers.Serializer):
 
             # Baixa de estoque — mesmo comportamento do checkout do storefront
             # (checkout_service). Sem isso, venda de balcão/PDV não dava baixa.
-            if item['product'].track_stock:
+            if item['product'].track_stock and item['variant'] is not None:
+                from django.db.models import F
+                StoreProductVariant.objects.filter(id=item['variant'].id).update(
+                    stock_quantity=F('stock_quantity') - item['quantity'])
+            elif item['product'].track_stock:
                 from django.db.models import F
                 StoreProduct.objects.filter(id=item['product'].id).update(
                     stock_quantity=F('stock_quantity') - item['quantity'],
