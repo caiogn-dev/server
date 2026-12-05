@@ -17,12 +17,15 @@ pode puxar loja de outra pessoa para dentro da cobrança.
 Cada pedido nasce pelo `CheckoutService.create_order` de sempre — nenhuma regra
 de preço, estoque ou endereço é copiada aqui.
 """
+import logging
 import uuid
 from decimal import Decimal
 
 from django.db import transaction
 
 from apps.stores.models import Store, StoreOrder
+
+logger = logging.getLogger(__name__)
 
 PREFIXO = 'casa:'
 CARTAO = {'credit_card', 'debit_card', 'card'}
@@ -229,6 +232,18 @@ class SacolaDaCasa:
         referencia = f'{PREFIXO}{casa_id}'
         descricao = (' + '.join(f'{p.store.name} #{p.order_number}' for p in pedidos))[:256]
         aparelho = payment.get('device_id') or payment.get('deviceId')
+
+        # Rede ANTES de cobrar: se o MP aprovar e esta transação cair depois
+        # (rede na resposta, erro ao gravar, commit), não sobra pedido nem
+        # cobrança no banco — só o dinheiro da cliente. A conferência roda fora
+        # da transação (Celery) e estorna. Sem a rede, não se cobra.
+        from apps.stores.tasks import CONFERENCIA_DA_CASA_EM, conferir_cobranca_da_casa
+        try:
+            conferir_cobranca_da_casa.apply_async(
+                args=[str(recebe.id), casa_id], countdown=CONFERENCIA_DA_CASA_EM)
+        except Exception:
+            logger.exception('casa %s: não deu para agendar a conferência do cartão', casa_id)
+            raise SacolaInvalida('Cartão indisponível agora. Pague com PIX.')
 
         if mp_orders.cobra_comissao(recebe):
             corpo = {

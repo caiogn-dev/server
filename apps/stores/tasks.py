@@ -925,3 +925,55 @@ def evento_do_webhook_ifood(self, app, evento):
         logger.warning('ifood webhook: evento %s falhou (%s/%s): %s',
                        evento.get('id'), self.request.retries + 1, self.max_retries, exc)
         raise self.retry(exc=exc)
+
+
+#: Folga da conferência da casa: bem além do timeout do gunicorn (120 s), para
+#: nunca estornar uma cobrança cujo checkout ainda está em andamento.
+CONFERENCIA_DA_CASA_EM = 600
+
+
+@shared_task(bind=True, max_retries=6, default_retry_delay=300,
+             name='apps.stores.tasks.conferir_cobranca_da_casa')
+def conferir_cobranca_da_casa(self, recebe_id, casa_id):
+    """Cartão da casa cobrado sem pedido salvo → estorna (05/12).
+
+    A cobrança da sacola da casa roda dentro da transação dos pedidos (cartão
+    recusado não deixa comanda). Se o Mercado Pago aprovou e a transação caiu
+    depois — rede na resposta, erro ao gravar, commit —, o dinheiro saiu e
+    nenhum pedido existe. Agendada ANTES de cobrar, esta conferência devolve.
+    """
+    import mercadopago
+
+    from apps.stores.models import Store, StoreOrder
+    from apps.stores.services.checkout_service import CheckoutService
+
+    if StoreOrder.objects.filter(metadata__casa__id=casa_id).exists():
+        return 'ok'
+    loja = Store.objects.filter(id=recebe_id).first()
+    credenciais = CheckoutService.get_payment_credentials(loja) if loja else None
+    if not credenciais or not credenciais.get('access_token'):
+        logger.error('casa %s: sem pedido e sem credencial para conferir a cobrança', casa_id)
+        return 'sem_credencial'
+    sdk = mercadopago.SDK(credenciais['access_token'])
+    referencia = f'casa:{casa_id}'
+    try:
+        busca = sdk.payment().search({'external_reference': referencia})
+        if (busca or {}).get('status') != 200:
+            raise RuntimeError(f'busca respondeu {(busca or {}).get("status")}')
+        devolvidos = 0
+        for pagamento in ((busca.get('response') or {}).get('results') or []):
+            estado, pid = pagamento.get('status'), pagamento.get('id')
+            if estado == 'approved':
+                resposta = sdk.refund().create(pid)
+            elif estado in ('pending', 'in_process', 'authorized'):
+                resposta = sdk.payment().update(pid, {'status': 'cancelled'})
+            else:
+                continue
+            if (resposta or {}).get('status') not in (200, 201):
+                raise RuntimeError(f'pagamento {pid}: {resposta}')
+            devolvidos += 1
+            logger.error('casa %s: cartão %s (%s) sem pedido salvo — devolvido', casa_id, pid, estado)
+    except Exception as exc:
+        logger.error('casa %s: conferência da cobrança falhou: %s', casa_id, exc)
+        raise self.retry(exc=exc)
+    return 'estornado' if devolvidos else 'ok'
