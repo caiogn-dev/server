@@ -342,4 +342,10 @@ class SacolaDaCasa:
         )
         for p in pedidos:
             CheckoutService._apply_order_webhook_status(p, 'approved')
+        # As comandas ficaram esperando o PIX (print_service): saem agora.
+        from apps.stores.services.print_service import enqueue_order_print_job
+        for p in pedidos:
+            transaction.on_commit(
+                lambda pk=p.pk: enqueue_order_print_job(StoreOrder.objects.get(pk=pk))
+            )
         return pedidos[0] if pedidos else None

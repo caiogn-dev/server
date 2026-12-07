@@ -339,3 +339,38 @@ class TestClienteLogada:
                                     delivery_data={'method': 'pickup'}, usuario=ana)
         assert r['total'] == Decimal('75.00')
         assert len(r['pedidos']) == 2
+
+
+class TestComandaSoDepoisDoPix:
+    """06/12 (dono): a sacola imprimia as comandas com o PIX ainda pendente — a
+    cozinha preparava pedido que ninguém pagou. PIX da casa só imprime pago."""
+
+    def _jobs(self, r):
+        from apps.stores.models import StorePrintJob
+        return StorePrintJob.objects.filter(order__metadata__casa__id=r['casa_id'])
+
+    def test_pix_pendente_nao_imprime(self, casa, sacolas):
+        from apps.stores.services.print_service import enqueue_order_print_job
+        r, _ = _fechar(casa['agriao'], sacolas)
+        for p in StoreOrder.objects.filter(metadata__casa__id=r['casa_id']):
+            assert enqueue_order_print_job(p) is None
+        assert not self._jobs(r).exists()
+
+    def test_pix_pago_imprime_todas_as_marcas(self, casa, sacolas, django_capture_on_commit_callbacks):
+        r, _ = _fechar(casa['agriao'], sacolas)
+        with django_capture_on_commit_callbacks(execute=True):
+            CheckoutService._handle_storepayment_webhook(TestPagamento()._cobranca(casa, r), 'approved')
+        assert {j.order.store.slug for j in self._jobs(r)} == {'agriao', 'pastita'}
+
+    def test_reimpressao_manual_continua_livre(self, casa, sacolas):
+        from apps.stores.models import StorePrintJob
+        from apps.stores.services.print_service import enqueue_order_print_job
+        r, _ = _fechar(casa['agriao'], sacolas)
+        p = StoreOrder.objects.filter(metadata__casa__id=r['casa_id']).first()
+        assert enqueue_order_print_job(p, source=StorePrintJob.Source.MANUAL_REPRINT) is not None
+
+    def test_pedido_comum_pendente_continua_imprimindo(self, casa):
+        from apps.stores.services.print_service import enqueue_order_print_job
+        pedido = StoreOrder.objects.create(store=casa['pastita'], customer_name='X', subtotal=10, total=10,
+                                           payment_method='pix')
+        assert enqueue_order_print_job(pedido) is not None

@@ -701,6 +701,16 @@ def enqueue_order_print_job(
         # Venda de saldo/plano: nada para a cozinha. Reimpressão manual
         # (outra `source`) continua possível.
         return None
+    if (
+        source == StorePrintJob.Source.ORDER_CREATED
+        and (order.metadata or {}).get('casa')
+        and order.payment_method == 'pix'
+        and order.payment_status != StoreOrder.PaymentStatus.PAID
+    ):
+        # Sacola da casa no PIX (06/12): a comanda só sai pago — a cozinha
+        # preparava pedido que ninguém pagou. `SacolaDaCasa.aplicar_pagamento`
+        # imprime quando o PIX entra.
+        return None
     payload = build_order_print_payload(order, template=template, layout=layout)
     papel = (
         StorePrintAgent.IMPRIME_RECIBO
