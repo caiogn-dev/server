@@ -16,6 +16,11 @@ def _link_externo(loja):
     return link if link.startswith(('https://', 'http://')) else ''
 
 
+def _chamada(loja):
+    pitch = str((loja.metadata or {}).get('catalog_pitch') or '').strip()
+    return (pitch or (loja.tagline or '').strip())[:120]
+
+
 def outras_marcas(loja):
     grupo = (loja.metadata or {}).get('grupo_de_marcas')
     if not grupo or not loja.owner_id:
@@ -32,6 +37,9 @@ def outras_marcas(loja):
             'nome': s.name,
             'logo_url': s.get_logo_url() or '',
             'url': _link_externo(s) or f'/{s.slug}',
+            # Legenda do cartão (07/12): a mesma frase do topo do cardápio
+            # dela — "Cardápio no Cardapidex" em toda marca não dizia nada.
+            'chamada': _chamada(s),
         }
         for s in irmas
     ]

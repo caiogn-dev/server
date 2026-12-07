@@ -64,4 +64,20 @@ class OutrasMarcasTest(APITestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         marcas = resp.json()['store']['outras_marcas']
         self.assertEqual([m['slug'] for m in marcas], ['agriao', 'pastita'])
-        self.assertEqual(set(marcas[0]), {'slug', 'nome', 'logo_url', 'url'})
+        # 'chamada' (07/12): a frase pública do topo da marca, para a legenda.
+        self.assertEqual(set(marcas[0]), {'slug', 'nome', 'logo_url', 'url', 'chamada'})
+
+    def test_traz_a_chamada_da_marca_para_a_legenda(self):
+        # 07/12: a legenda do cartão era "Cardápio no Cardapidex" em toda
+        # marca — não dizia nada. Vem a mesma frase do topo do cardápio dela.
+        self.pastita.metadata['catalog_pitch'] = '  Massas frescas da Chef  '
+        self.pastita.save()
+        self.agriao.tagline = 'Comida de verdade'
+        self.agriao.save()
+        marcas = {m['slug']: m for m in outras_marcas(self.ce)}
+        self.assertEqual(marcas['pastita']['chamada'], 'Massas frescas da Chef')
+        self.assertEqual(marcas['agriao']['chamada'], 'Comida de verdade')
+
+    def test_sem_chamada_fica_vazio(self):
+        marcas = {m['slug']: m for m in outras_marcas(self.ce)}
+        self.assertEqual(marcas['pastita']['chamada'], '')
