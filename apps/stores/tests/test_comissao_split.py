@@ -153,3 +153,33 @@ def test_pix_de_loja_oauth_sai_pela_payments_api_com_qr(loja):
     pedido.refresh_from_db()
     assert pedido.payment_id == '777'
     assert pedido.pix_code == 'copia-e-cola'
+
+
+@override_settings(**COMISSAO)
+def test_pix_avulso_de_loja_oauth_sai_pela_payments_api_com_comissao(loja):
+    """06/12: a sacola da casa cobra PIX SEM pedido (`casa:<id>`). Pela Orders API
+    o MP recusava o ':' ('$.external_reference' - does not match pattern) e,
+    mesmo se passasse, não cobraria a comissão."""
+    from apps.stores.models import StorePayment
+    from apps.stores.services.checkout_service import CheckoutService
+    corpo = {'id': 888, 'status': 'pending', 'point_of_interaction': {'transaction_data': {
+        'qr_code': 'copia-e-cola', 'qr_code_base64': 'b64', 'ticket_url': 'https://mp/t'}}}
+    with mock.patch.object(mp_orders, 'create_payment', return_value=(201, corpo)) as pay, \
+         mock.patch.object(mp_orders, 'create_order') as orders:
+        r = CheckoutService.create_payment(
+            order=None, payment_method='pix', amount=Decimal('108.00'), store=loja,
+            payment_data={'external_reference': 'casa:abc123', 'payer_name': 'Ana Souza',
+                          'payer_email': 'ana@exemplo.com'},
+            description='Agrião #1 + Pastita #2',
+        )
+    assert r['success'] is True and r['pix_code'] == 'copia-e-cola'
+    assert orders.call_count == 0
+    enviado = pay.call_args.args[1]
+    assert enviado['payment_method_id'] == 'pix'
+    assert enviado['transaction_amount'] == 108.0
+    assert enviado['external_reference'] == 'casa:abc123'
+    assert enviado['application_fee'] == 1.06
+    assert enviado['payer']['email'] == 'ana@exemplo.com'
+    assert enviado['notification_url'].endswith(f'/mercadopago/{loja.slug}/')
+    sp = StorePayment.objects.get(external_id='888')
+    assert sp.external_reference == 'casa:abc123' and sp.order is None

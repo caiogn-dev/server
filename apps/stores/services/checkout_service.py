@@ -2095,11 +2095,19 @@ class CheckoutService:
                 }
 
             # Loja OAuth com comissão: PIX pela /v1/payments + application_fee.
-            pix_com_split = order is not None and mp_orders.cobra_comissao(target_store)
+            # Também sem pedido (sacola da casa `casa:<id>`, carteira): a Orders
+            # API recusa ':' na referência e não cobraria a comissão.
+            pix_com_split = mp_orders.cobra_comissao(target_store)
             if pix_com_split:
-                order_payload = mp_orders.build_split_pix_payment(
-                    order, payer_email, payment_payload, amount=amount,
-                )
+                if order is not None:
+                    order_payload = mp_orders.build_split_pix_payment(
+                        order, payer_email, payment_payload, amount=amount,
+                    )
+                else:
+                    order_payload = mp_orders.build_split_pix_avulso(
+                        target_store, amount, external_reference=external_reference,
+                        description=mp_description, payer_email=payer_email, payer_name=name,
+                    )
                 status_code, body = mp_orders.create_payment(
                     credentials['access_token'], order_payload,
                 )

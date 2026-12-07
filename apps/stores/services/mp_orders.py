@@ -767,6 +767,28 @@ def build_split_pix_payment(order, payer_email, payer_data=None, amount=None):
     return payload
 
 
+def build_split_pix_avulso(store, valor, *, external_reference, description,
+                           payer_email, payer_name):
+    """PIX SEM pedido (sacola da casa, carteira) pela /v1/payments com a
+    comissão. A Orders API recusa ':' no external_reference (`casa:<id>`) e
+    ignoraria a comissão; a /v1/payments aceita os dois."""
+    first, last = split_name(payer_name or 'Cliente')
+    payload = {
+        'transaction_amount': float(valor),
+        'description': (description or f'Cobranca - {store.name}')[:256],
+        'external_reference': external_reference,
+        'payment_method_id': 'pix',
+        'payer': {'email': payer_email, 'first_name': first, 'last_name': last},
+    }
+    fee = _comissao_float(store, valor)
+    if fee:
+        payload['application_fee'] = fee
+    url = _notification_url(store)
+    if url:
+        payload['notification_url'] = url
+    return payload
+
+
 def create_payment(access_token, payload, device_id=None, timeout=25):
     headers = {
         'Authorization': f'Bearer {access_token}',
