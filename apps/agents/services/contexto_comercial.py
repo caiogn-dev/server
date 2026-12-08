@@ -87,6 +87,22 @@ def condicoes_de_entrega(store) -> str:
             linhas.append("• Regiões com taxa fixa: " + "; ".join(
                 f"{z['name']} {_reais(z.get('fee'))}" for z in zonas if z.get('fee') is not None
             ) + ".")
+        from apps.stores.services.entrega_programada import para_vitrine as _programada
+        programada = _programada(store)
+        if programada:
+            regra = (
+                f"• Entrega PROGRAMADA: pedido feito até {programada['corte']} do dia anterior "
+                "(sábado e domingo valem para segunda) sai mais barato que a do dia"
+            )
+            if programada['regioes']:
+                regra += f", inclusive para bairros distantes ({', '.join(programada['regioes'])})"
+            if programada['gratis_a_partir_de']:
+                regra += f"; programando, frete grátis a partir de {_reais(programada['gratis_a_partir_de'])}"
+            regra += (
+                ". O cliente escolhe o dia e a faixa de horário. Ofereça a quem mora longe ou "
+                "achar a taxa cara; o valor exato sai no fechamento do pedido — não invente."
+            )
+            linhas.append(regra)
         maximo = _numero(meta.get('delivery_max_distance'))
         if maximo:
             linhas.append(f"• Entregamos até {maximo} km da loja; além disso, só retirada.")

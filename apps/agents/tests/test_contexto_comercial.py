@@ -93,6 +93,27 @@ class TestEntregaPagamentoFidelidade:
         assert '50 km' in texto
         assert 'Q. 112 Sul' in texto  # retirada
 
+    def test_entrega_programada_entra_com_corte_e_bairros(self):
+        # Dono 08/12: o bot oferece programar (até 17h da véspera) para quem
+        # mora longe, sem prometer valor — o valor sai do checkout.
+        store = make_store()
+        store.metadata = {'entrega_programada': {
+            'ativo': True, 'corte': '17:00',
+            'regioes': [{'name': 'Taquaralto', 'taxa': 25}, {'name': 'Aureny', 'taxa': 20}],
+            'progressivo': [{'a_partir_de': 0, 'cliente_paga': 80}, {'a_partir_de': 129.90, 'cliente_paga': 0}],
+        }}
+        store.save()
+        texto = condicoes_de_entrega(store)
+        assert 'programada' in texto.lower() and '17:00' in texto
+        assert 'Taquaralto' in texto and 'Aureny' in texto
+        assert '129,90' in texto  # frete grátis programando a partir desse valor
+
+    def test_programada_desligada_nao_aparece(self):
+        store = make_store()
+        store.metadata = {'entrega_programada': {'ativo': False, 'regioes': [{'name': 'Taquaralto', 'taxa': 25}]}}
+        store.save()
+        assert 'programada' not in condicoes_de_entrega(store).lower()
+
     def test_entrega_sem_nada_configurado_nao_inventa(self):
         texto = condicoes_de_entrega(make_store())
         assert 'grátis' not in texto.lower()

@@ -77,6 +77,7 @@ from apps.stores.services.delivery_quote_service import DeliveryQuoteService, de
 from apps.stores.services.geo import geo_service
 from apps.stores.services.realtime_service import broadcast_order_event
 from apps.stores.services.desconto_retirada import promocao_para_vitrine as _promo_retirada
+from apps.stores.services.entrega_programada import para_vitrine as entrega_programada_para_vitrine
 from apps.stores.services.frete_promocional import (
     aplicar_frete_gratis,
     promocao_para_vitrine,
@@ -717,6 +718,9 @@ class StoreAppConfigView(APIView):
                 # dizer "até 3 km", senão promete frete grátis para quem mora
                 # longe.
                 'frete_gratis': promocao_para_vitrine(store),
+                # Entrega programada (até 17h da véspera, rota agrupada — 08/12):
+                # o cardápio anuncia o corte e os bairros distantes atendidos.
+                'entrega_programada': entrega_programada_para_vitrine(store),
                 # Retirada com X% no total (ex.: Black 26/11). Nulo = sem promoção.
                 'desconto_retirada': _promo_retirada(store),
                 # A promessa da loja ("30–45 min"). Nulo = não mostra prazo.
@@ -1684,6 +1688,23 @@ def _coords_from_maps_url(url):
         return None
 
 
+def _oferta_programada(store, cotacao, subtotal, lat, lng):
+    """Quanto sai a entrega PROGRAMADA (até o corte da véspera) — None se não compensa.
+
+    A cotação continua sendo a do dia: o cardápio não sabe a data que o
+    cliente vai escolher. Quem cobra a programada é o checkout, com a data.
+    """
+    from apps.stores.services import entrega_programada as programada
+    if programada.config(store) is None:
+        return None
+    try:
+        regiao = programada.regiao_do_ponto(store, lat, lng) if (lat and lng) else None
+        return programada.oferta(cotacao, store, subtotal, regiao=regiao)
+    except Exception as e:  # a oferta é bônus: nunca derruba a cotação
+        logger.warning("Oferta de entrega programada indisponível: %s", e)
+        return None
+
+
 class StoreDeliveryFeeView(APIView):
     """Calculate delivery fee endpoint."""
     permission_classes = [permissions.AllowAny]
@@ -1778,6 +1799,10 @@ class StoreDeliveryFeeView(APIView):
             # resolve, e sem isto o pedido do PDV saía só com o link (26/11).
             if lat and lng:
                 cotacao['lat'], cotacao['lng'] = float(lat), float(lng)
+            cotacao['oferta_programada'] = _oferta_programada(store, cotacao, subtotal, lat, lng)
+            # O subtotal que a cotação considerou: frete grátis e programada
+            # dependem dele, e o checkout recota quando a sacola mudou (08/12).
+            cotacao['subtotal_da_cotacao'] = float(subtotal) if subtotal is not None else None
             return Response(cotacao)
         except Exception as e:
             logger.error(f"Delivery fee calculation error: {e}")

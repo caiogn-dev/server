@@ -165,7 +165,26 @@ class GeoService:
                                 colado em Palmas; só a distância o separa da cidade de Porto.
         """
         metadata = getattr(store, 'metadata', None) or {}
-        fixed_price_zones = metadata.get('fixed_price_zones') or []
+        return self.casar_zona(
+            store, customer_lat, customer_lng,
+            metadata.get('fixed_price_zones') or [], address_text=address_text,
+        )
+
+    def casar_zona(
+        self,
+        store,
+        customer_lat: float,
+        customer_lng: float,
+        zonas: List[Dict],
+        address_text: str = "",
+    ) -> Optional[Dict]:
+        """A primeira zona de `zonas` que casa com o ponto (palavras + reverso).
+
+        Mesmo casamento das zonas fixas, para qualquer lista no formato delas
+        (`name`, `keywords`, `ate_km`) — a entrega programada usa com as
+        regiões dela, sem mexer nas zonas da entrega do dia.
+        """
+        fixed_price_zones = zonas or []
         if not fixed_price_zones:
             return None
 

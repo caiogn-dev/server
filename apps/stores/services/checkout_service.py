@@ -933,8 +933,18 @@ class CheckoutService:
             from apps.stores.services.regioes_de_entrega import regiao_do_pedido
             regiao = regiao_do_pedido(store, delivery_payload)
 
+        # Bairro distante da entrega programada (08/12), também FORA da
+        # transação: casa pelo pino, com o mesmo reverse geocode (em cache) da
+        # região acima. Só identifica — se o pedido é programado, decide-se lá
+        # dentro, onde o subtotal existe.
+        regiao_programada = None
+        if trusted_delivery_fee is None:
+            from apps.stores.services.entrega_programada import regiao_do_payload
+            regiao_programada = regiao_do_payload(store, delivery_payload)
+
         return CheckoutService._create_order_atomic(
             regiao=regiao,
+            regiao_programada=regiao_programada,
             cart=cart,
             customer_data=customer_data,
             delivery_data=delivery_data,
@@ -969,6 +979,7 @@ class CheckoutService:
         precomputed_delivery_info: dict = None,
         payment_method: str = '',
         regiao=None,
+        regiao_programada=None,
     ) -> StoreOrder:
         """
         Create an order from a cart with atomic stock decrement.
@@ -1089,6 +1100,18 @@ class CheckoutService:
             delivery_fee = regiao.taxa
             if scheduled_date is None:
                 scheduled_date = regiao.data_de_entrega(agora_na_loja(cart.store))
+
+        # Entrega PROGRAMADA (dono, 08/12): pedido feito até o corte da véspera
+        # paga a taxa da rota agrupada — e só uma parte dela, que cai com o
+        # valor do pedido. Nunca cobra mais que a entrega do dia. Vem ANTES do
+        # frete grátis: perto de casa a promoção da loja continua zerando.
+        # Taxa lançada pelo painel/PDV é decisão do operador e não muda.
+        if trusted_delivery_fee is None and delivery_payload.get('method') == 'delivery':
+            from apps.stores.services.entrega_programada import aplicar as aplicar_programada
+            delivery_info = aplicar_programada(
+                dict(delivery_info), store, subtotal, scheduled_date, regiao=regiao_programada,
+            )
+            delivery_fee = Decimal(str(delivery_info['fee']))
 
         # Frete grátis promocional. Só AQUI o subtotal do carrinho existe: a
         # taxa pode ter chegado pronta por qualquer um dos caminhos acima
