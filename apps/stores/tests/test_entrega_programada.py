@@ -265,3 +265,15 @@ class TestRegiaoDoPonto(SimpleTestCase):
         with mock.patch.object(geo_service, 'reverse_geocode') as reverso:
             self.assertIsNone(ep.regiao_do_ponto(LojaFalsa(), -10.3, -48.3))
         reverso.assert_not_called()
+
+
+class TestVitrine(SimpleTestCase):
+    def test_nome_repetido_aparece_uma_vez(self):
+        regioes = CONFIG['regioes'] + [{'name': 'Aureny', 'keywords': ['aureny iv'], 'taxa': 20}]
+        vitrine = ep.para_vitrine(LojaFalsa({**CONFIG, 'regioes': regioes}))
+        self.assertEqual(vitrine['regioes'], ['Taquaralto', 'Aureny'])
+        self.assertEqual(vitrine['gratis_a_partir_de'], 129.9)
+        self.assertEqual(vitrine['corte'], '17:00')
+
+    def test_sem_config_nao_anuncia(self):
+        self.assertIsNone(ep.para_vitrine(LojaFalsa()))

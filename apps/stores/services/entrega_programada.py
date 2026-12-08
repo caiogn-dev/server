@@ -273,6 +273,8 @@ def para_vitrine(store) -> Optional[dict]:
     gratis_a_partir = next((a for a, pct in cfg.progressivo if pct == 0), None)
     return {
         'corte': cfg.corte.strftime('%H:%M'),
-        'regioes': [r['name'] for r in cfg.regioes],
+        # Uma região pode ter mais de uma entrada (Luzimangues: pelo nome e por
+        # "Porto Nacional" perto da loja) — o cliente lê o nome uma vez só.
+        'regioes': list(dict.fromkeys(r['name'] for r in cfg.regioes)),
         'gratis_a_partir_de': float(gratis_a_partir) if gratis_a_partir is not None else None,
     }
