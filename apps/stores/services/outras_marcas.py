@@ -8,6 +8,8 @@ Configuração no metadata da loja:
 
 Só entram lojas ativas do MESMO dono: a chave sozinha não pode puxar loja alheia.
 """
+import re
+
 from apps.stores.models import Store
 
 
@@ -17,8 +19,22 @@ def _link_externo(loja):
 
 
 def _chamada(loja):
+    """Frase do card: a do topo do cardápio dela; sem frase, a descrição.
+
+    08/12: o card virou "Conheça nossas marcas" com descrição da loja — a
+    Ivoneth não tem slogan, mas tem descrição, e o card dela ficava mudo.
+    """
     pitch = str((loja.metadata or {}).get('catalog_pitch') or '').strip()
-    return (pitch or (loja.tagline or '').strip())[:120]
+    frase = pitch or (loja.tagline or '').strip()
+    if not frase:
+        frase = ' '.join(str(loja.description or '').split())
+    return frase[:120]
+
+
+def _cor(loja):
+    """Cor da marca para o card (08/12). Só hex #RRGGBB entra no CSS da vitrine."""
+    cor = str(loja.primary_color or '').strip()
+    return cor if re.fullmatch(r'#[0-9a-fA-F]{6}', cor) else ''
 
 
 def outras_marcas(loja):
@@ -40,6 +56,7 @@ def outras_marcas(loja):
             # Legenda do cartão (07/12): a mesma frase do topo do cardápio
             # dela — "Cardápio no Cardapidex" em toda marca não dizia nada.
             'chamada': _chamada(s),
+            'cor': _cor(s),
         }
         for s in irmas
     ]

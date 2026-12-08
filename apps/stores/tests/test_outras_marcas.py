@@ -65,7 +65,8 @@ class OutrasMarcasTest(APITestCase):
         marcas = resp.json()['store']['outras_marcas']
         self.assertEqual([m['slug'] for m in marcas], ['agriao', 'pastita'])
         # 'chamada' (07/12): a frase pública do topo da marca, para a legenda.
-        self.assertEqual(set(marcas[0]), {'slug', 'nome', 'logo_url', 'url', 'chamada'})
+        # 'cor' (08/12): o card de cada marca leva a cor da própria marca.
+        self.assertEqual(set(marcas[0]), {'slug', 'nome', 'logo_url', 'url', 'chamada', 'cor'})
 
     def test_traz_a_chamada_da_marca_para_a_legenda(self):
         # 07/12: a legenda do cartão era "Cardápio no Cardapidex" em toda
@@ -81,3 +82,27 @@ class OutrasMarcasTest(APITestCase):
     def test_sem_chamada_fica_vazio(self):
         marcas = {m['slug']: m for m in outras_marcas(self.ce)}
         self.assertEqual(marcas['pastita']['chamada'], '')
+
+    def test_sem_frase_usa_a_descricao_da_loja(self):
+        # 08/12: "Conheça nossas marcas" com descrição da loja. A Ivoneth não
+        # tem slogan, mas tem descrição — o card dela ficava mudo.
+        self.pastita.description = 'Kits perfeitos para comemorar.\nSegunda linha longa.'
+        self.pastita.save()
+        marcas = {m['slug']: m for m in outras_marcas(self.ce)}
+        self.assertEqual(marcas['pastita']['chamada'], 'Kits perfeitos para comemorar. Segunda linha longa.')
+
+    def test_descricao_longa_corta_em_120(self):
+        self.pastita.description = 'x' * 300
+        self.pastita.save()
+        marcas = {m['slug']: m for m in outras_marcas(self.ce)}
+        self.assertEqual(len(marcas['pastita']['chamada']), 120)
+
+    def test_traz_a_cor_da_marca(self):
+        self.agriao.primary_color = '#1d731c'
+        self.agriao.save()
+        self.pastita.primary_color = 'blue'
+        self.pastita.save()
+        marcas = {m['slug']: m for m in outras_marcas(self.ce)}
+        self.assertEqual(marcas['agriao']['cor'], '#1d731c')
+        # Cor que não é hex não vai para o CSS da vitrine.
+        self.assertEqual(marcas['pastita']['cor'], '')
