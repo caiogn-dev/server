@@ -37,11 +37,25 @@ def split_name(full_name):
 
 
 def phone_parts(phone):
-    digits = re.sub(r'\D', '', phone or '')
-    digits = re.sub(r'^55', '', digits)  # tira DDI
-    if len(digits) >= 10:
+    """(DDD, número) de um telefone brasileiro, ou ('', '') quando não dá.
+
+    O MP RECUSA o pagamento inteiro com DDD vazio (`payer.phone.area_code -
+    length must be >= 1`) — e telefone é opcional para ele. Então o que não
+    separa em DDD + 8/9 dígitos fica de fora, e a venda segue (PIX recusado da
+    Cê, CE-2612084130, 08/12).
+
+    O "55" do começo só é DDI quando sobra um número nacional inteiro (12 ou 13
+    dígitos): "55991234567" é DDD 55 (Santa Maria/RS), não DDI.
+    """
+    bruto = str(phone or '').strip()
+    if bruto.startswith('+') and not bruto.startswith('+55'):
+        return '', ''  # telefone estrangeiro (+34, +1…): o MP só quer DDD brasileiro
+    digits = re.sub(r'\D', '', bruto)
+    if len(digits) in (12, 13) and digits.startswith('55'):
+        digits = digits[2:]
+    if len(digits) in (10, 11) and digits[0] != '0' and digits[1] != '0':
         return digits[:2], digits[2:]
-    return '', digits
+    return '', ''
 
 
 def statement_descriptor(store):
