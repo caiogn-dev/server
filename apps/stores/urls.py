@@ -303,6 +303,8 @@ store_frontend_patterns = [
     path('', StorePublicView.as_view(), name='store-public'),
     path('recuperacao/', RecuperacaoDeVendasView.as_view(), name='store-recuperacao'),
     path('entregadores/', EntregadoresView.as_view(), name='store-entregadores'),
+    # Módulo de entregas (rotas da casa, 09/12)
+    path('', include('apps.entregas.urls_loja')),
     path('entregadores/<uuid:pk>/', EntregadorView.as_view(), name='store-entregador'),
     path('pedidos/<uuid:pk>/entregador/', EntregadorDoPedidoView.as_view(), name='store-pedido-entregador'),
     path('pedidos/<uuid:pk>/entregador/enviar/', EnviarAoEntregadorView.as_view(), name='store-pedido-entregador-enviar'),

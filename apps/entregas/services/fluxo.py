@@ -260,11 +260,12 @@ def previa_da_rota(base: Store, paradas: list[list[StoreOrder]], *, agora: datet
 
 
 def texto_da_rota(rota: Rota) -> str:
-    paradas = list(rota.paradas.order_by('ordem').prefetch_related('pedidos'))
+    # `.all()` + ordenação aqui: aproveita o prefetch do painel (sem consulta por rota).
+    paradas = sorted(rota.paradas.all(), key=lambda p: p.ordem)
     n = len(paradas)
     blocos = [f'Rota {rota.numero} · {n} entrega' + ('' if n == 1 else 's')]
     for parada in paradas:
-        textos = [texto_para_entregador(p) for p in parada.pedidos.order_by('created_at')]
+        textos = [texto_para_entregador(p) for p in sorted(parada.pedidos.all(), key=lambda p: p.created_at)]
         blocos.append(f'{parada.ordem}. ' + '\n\n'.join(textos))
     return '\n\n'.join(blocos)
 
