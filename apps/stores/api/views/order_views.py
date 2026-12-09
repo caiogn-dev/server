@@ -115,12 +115,10 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
 
         search = self.request.query_params.get('search')
         if search:
-            qs = qs.filter(
-                Q(order_number__icontains=search) |
-                Q(customer_name__icontains=search) |
-                Q(customer_email__icontains=search) |
-                Q(customer_phone__icontains=search)
-            )
+            # Sem acento, sem letra dobrada, palavra a palavra, telefone por
+            # dígitos e nome do contato no WhatsApp (09/12: "marinete", "raylane").
+            from apps.stores.services.busca_de_pedidos import filtrar_busca
+            qs = filtrar_busca(qs, search)
 
         qs = self._filtrar_periodo(qs)
 
