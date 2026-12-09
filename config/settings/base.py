@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     'apps.panel',  # Pastita Panel — Django-rendered admin UI at /panel/
     'apps.postado',  # Postado — AI social media posts for small businesses
     'apps.orders',  # Uber delivery dispatch
+    'apps.entregas',  # Rotas da casa: lojista monta, entregador segue (09/12)
 ]
 
 MIDDLEWARE = [
