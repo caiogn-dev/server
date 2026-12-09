@@ -768,7 +768,13 @@ class CheckoutService:
     @staticmethod
     def _coupon_items(cart: StoreCart) -> list:
         """Itens do carrinho no formato que o cupom usa pra escopo por
-        produto/categoria (combos ficam de fora — cupom escopado é de produto)."""
+        produto/categoria.
+
+        Combo entra também (09/12): o GRUPOVIP vale em "Combos Especiais" e o
+        combo montado saía R$ 0 de desconto (CE-2612081893). Combo sem
+        categoria mora na seção "Combos" do cardápio, então conta como as
+        categorias de combo da loja (slug ou nome com "combo").
+        """
         items = []
         for item in cart.items.select_related('product').all():
             product = item.product
@@ -776,9 +782,31 @@ class CheckoutService:
                 'product_id': str(item.product_id) if item.product_id else '',
                 'category_id': str(product.category_id) if product and product.category_id else '',
                 'total': Decimal(str(item.unit_price)) * int(item.quantity or 0),
-                # Item já em oferta não ganha cupom nem desconto de retirada (26/11).
-                'em_oferta': bool(product and product.preco_de_referencia() is not None),
+                # Promoção do dia e sobra não ganham cupom nem retirada (26/11);
+                # o "de R$ X" fixo ganha (09/12).
+                'em_oferta': bool(product and product.em_oferta_do_dia),
             })
+
+        combos = list(cart.combo_items.select_related('combo').all())
+        if combos:
+            from django.db.models import Q
+            from apps.stores.models import StoreCategory
+            categorias_de_combo = [
+                str(c) for c in StoreCategory.objects.filter(store_id=cart.store_id).filter(
+                    Q(slug__icontains='combo') | Q(name__icontains='combo')
+                ).values_list('id', flat=True)
+            ]
+            for combo_item in combos:
+                combo = combo_item.combo
+                categoria = str(combo.category_id) if combo and combo.category_id else ''
+                items.append({
+                    'product_id': '',
+                    'combo_id': str(combo_item.combo_id) if combo_item.combo_id else '',
+                    'category_id': categoria,
+                    'category_ids': [] if categoria else categorias_de_combo,
+                    'total': combo_item.subtotal,
+                    'em_oferta': False,
+                })
         return items
 
     @staticmethod

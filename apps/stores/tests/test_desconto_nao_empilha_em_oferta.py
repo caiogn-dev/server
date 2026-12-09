@@ -1,8 +1,9 @@
 """26/11: item já em oferta ("de R$ 39,99 por R$ 20,00") ganhou cupom 5% + retirada 20%
 por cima. Regra do dono: cupom e desconto de retirada NÃO valem em item que já está em oferta.
 
-"Em oferta" = product.preco_de_referencia() não é None (promoção do dia ativa OU
-compare_at_price acima do preço vigente).
+"Em oferta" = promoção do dia ativa OU sobra do dia (`regras_de_venda.so_hoje`).
+Até 09/12 o compare_at_price sozinho também contava — tirou do cupom todo item
+com "de R$ X" fixo. Ver test_cupom_so_promo_do_dia_fica_fora.py.
 """
 from decimal import Decimal
 
@@ -25,7 +26,8 @@ class DescontoNaoEmpilhaEmOfertaTest(TestCase):
         cat = StoreCategory.objects.create(store=self.store, name='Saladas', slug='saladas')
         self.oferta = StoreProduct.objects.create(
             store=self.store, category=cat, name='Sobra', slug='sobra', price=Decimal('20.00'),
-            compare_at_price=Decimal('39.99'), is_active=True, track_stock=False)
+            compare_at_price=Decimal('39.99'), regras_de_venda={'so_hoje': True},
+            is_active=True, track_stock=False)
         self.normal = StoreProduct.objects.create(
             store=self.store, category=cat, name='Normal', slug='normal', price=Decimal('40.00'),
             is_active=True, track_stock=False)

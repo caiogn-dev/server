@@ -179,6 +179,17 @@ class StoreProduct(BaseModel):
     def em_promocao(self) -> bool:
         return self.preco_vigente() < self.price
 
+    @property
+    def em_oferta_do_dia(self) -> bool:
+        """Já está em promoção HOJE: cupom e desconto de retirada não entram por cima.
+
+        Promoção do dia da semana ou sobra do dia (`so_hoje`). O "de R$ X" fixo
+        (`compare_at_price`) NÃO conta: até 09/12 contava, e o cupom sumia de
+        todo item com preço âncora cadastrado (na Cê, 6 produtos e 2 combos) —
+        o dono testou o TAPAJOS e não descontou nada.
+        """
+        return self.em_promocao or bool((self.regras_de_venda or {}).get('so_hoje'))
+
     def preco_de_referencia(self):
         """O "de R$ X" que acompanha o preço vigente num anúncio, ou None.
 

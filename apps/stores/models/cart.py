@@ -62,20 +62,14 @@ class StoreCart(models.Model):
         from decimal import Decimal
         from django.db.models import Sum, F, Case, When, DecimalField
 
-        product_total = self.items.aggregate(
-            total=Sum(
-                Case(
-                    When(
-                        variant__isnull=False,
-                        variant__price__isnull=False,
-                        variant__price__gt=0,
-                        then=F('variant__price') * F('quantity'),
-                    ),
-                    default=F('product__price') * F('quantity'),
-                    output_field=DecimalField(max_digits=12, decimal_places=2),
-                )
-            )
-        )['total'] or Decimal('0.00')
+        # Soma o `unit_price` de cada item (preço VIGENTE), não `product__price`:
+        # o agregado em SQL ignorava a promoção do dia — a Almôndega de R$ 30,75
+        # entrava a R$ 44,99 aqui, e a validação do cupom e o aviso de sacola
+        # abandonada partiam de um subtotal que a cliente nunca viu (09/12).
+        product_total = sum(
+            (item.subtotal for item in self.items.select_related('product', 'variant')),
+            Decimal('0.00'),
+        )
 
         combo_total = self.combo_items.aggregate(
             total=Sum(

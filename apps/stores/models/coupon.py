@@ -158,7 +158,9 @@ class StoreCoupon(models.Model):
                 continue
             pid = str(item.get('product_id') or '')
             cid = str(item.get('category_id') or '')
-            if (pid and pid in product_ids) or (cid and cid in category_ids):
+            # Combo sem categoria traz as categorias de combo da loja (09/12).
+            extras = {str(c) for c in (item.get('category_ids') or [])}
+            if (pid and pid in product_ids) or (cid and cid in category_ids) or (extras & category_ids):
                 eligible += Decimal(str(item.get('total') or 0))
         return eligible
 

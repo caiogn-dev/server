@@ -2144,7 +2144,7 @@ class StoreCartItemSerializer(serializers.ModelSerializer):
         return obj.product.get_main_image_url()
 
     def get_em_oferta(self, obj):
-        return bool(obj.product and obj.product.preco_de_referencia() is not None)
+        return bool(obj.product and obj.product.em_oferta_do_dia)
 
 
 class StoreCartComboItemSerializer(serializers.ModelSerializer):
