@@ -45,9 +45,9 @@ CONFIG = {
          'keywords': ['bertaville', 'bertha ville', 'jardim bertaville', 'irma dulce', 'uniao sul']},
         {'name': 'Água Fria / Mirante / Caribe / Polinésia', 'taxa': 18,
          'keywords': ['agua fria', 'mirante', 'caribe', 'polinesia']},
-        {'name': 'Aureny', 'taxa': 20, 'keywords': ['aureny', 'aurenys']},
+        {'name': 'Aureny', 'taxa': 20, 'keywords': ['aureny', 'aurenys', 'aureni']},  # Google: "Jardim Aureni II"
         {'name': 'Setor Universitário', 'taxa': 20, 'keywords': ['setor universitario']},
-        {'name': 'Taquaralto', 'taxa': 25, 'keywords': ['taquaralto', 'morada do sol']},
+        {'name': 'Taquaralto', 'taxa': 25, 'keywords': ['taquaralto', 'morada do sol', 'santa fe']},  # Google: "Santa Fe VI"
         {'name': 'Taquari', 'taxa': 28, 'keywords': ['taquari']},
         {'name': 'Aeroporto / Luzimangues', 'taxa': 35, 'keywords': ['aeroporto', 'luzimangues']},
         # O Google devolve "Porto Nacional" para Luzimangues; só a distância
