@@ -675,7 +675,12 @@ class OrderByTokenView(APIView):
                 response_data['pix_recipient_name'] = CheckoutService.nome_do_recebedor_pix(
                     CheckoutService.get_payment_credentials(order.store)
                 )
-            
+
+            # Módulo de entregas (09/12): a rota do pedido; o mapa do entregador
+            # só aparece quando é a vez deste cliente.
+            from apps.entregas.services.cliente import entrega_para_cliente
+            response_data['entrega'] = entrega_para_cliente(order)
+
             return Response(response_data)
         
         except StoreOrder.DoesNotExist:
