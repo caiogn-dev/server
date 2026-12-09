@@ -97,25 +97,30 @@ class NaoEnviado(Exception):
     """Motivo em português, para o painel mostrar como veio."""
 
 
-def enviar_ao_entregador(order: StoreOrder) -> str:
-    """Manda o texto pelo WhatsApp da loja (API), como mensagem normal.
+def cobranca_da_entrega(order: StoreOrder) -> dict:
+    """O que o entregador cobra na porta: as linhas da comanda e se há o que cobrar."""
+    cobrar = (order.payment_status != 'paid' and order.total > 0
+              and order.payment_method != 'sem_cobranca')
+    return {'cobrar': bool(cobrar), 'linhas': _cobranca(order)}
+
+
+def enviar_texto_ao_entregador(loja, entregador, texto: str, metadata: dict) -> str:
+    """Manda um texto ao entregador pelo WhatsApp da loja (API), como mensagem normal.
 
     Só dentro da janela de 24 h: o entregador precisa ter escrito para o número
     da loja nesse prazo — fora dela a Meta recusa texto livre (131047), e
     modelo aprovado o dono não quis (22/10). Devolve o id da mensagem.
+    Usado pelo pedido avulso e pela rota inteira (módulo de entregas, 09/12).
     """
     from apps.automation.mensageiro import janela
     from apps.core.utils import telefone_para_envio_e164
     from apps.whatsapp.models import Message
     from apps.whatsapp.services.message_service import MessageService
 
-    entregador = order.entregador
-    if entregador is None:
-        raise NaoEnviado('Escolha o entregador do pedido primeiro.')
     telefone = telefone_para_envio_e164(entregador.telefone or '')
     if not telefone:
         raise NaoEnviado(f'{entregador.nome} não tem WhatsApp cadastrado em Equipe e entregas.')
-    conta = getattr(order.store, 'whatsapp_account', None)
+    conta = getattr(loja, 'whatsapp_account', None)
     if conta is None:
         raise NaoEnviado('A loja não tem WhatsApp conectado.')
     if not janela.aberta(conta, telefone):
@@ -124,9 +129,19 @@ def enviar_ao_entregador(order: StoreOrder) -> str:
             'peça um "oi" dele no WhatsApp da loja e envie de novo.')
 
     mensagem = MessageService().send_text_message(
-        account_id=str(conta.id), to=telefone, text=texto_para_entregador(order),
-        metadata={'automatico': True, 'evento': 'entregador', 'pedido': str(order.id)},
+        account_id=str(conta.id), to=telefone, text=texto, metadata=metadata,
     )
     if mensagem is None or getattr(mensagem, 'status', None) == Message.MessageStatus.FAILED:
         raise NaoEnviado(getattr(mensagem, 'error_message', '') or 'O WhatsApp recusou o envio.')
     return str(getattr(mensagem, 'whatsapp_message_id', '') or getattr(mensagem, 'id', ''))
+
+
+def enviar_ao_entregador(order: StoreOrder) -> str:
+    """O texto do pedido para o entregador escolhido no pedido (ver `enviar_texto_ao_entregador`)."""
+    entregador = order.entregador
+    if entregador is None:
+        raise NaoEnviado('Escolha o entregador do pedido primeiro.')
+    return enviar_texto_ao_entregador(
+        order.store, entregador, texto_para_entregador(order),
+        {'automatico': True, 'evento': 'entregador', 'pedido': str(order.id)},
+    )
