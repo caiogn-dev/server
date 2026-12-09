@@ -2,6 +2,7 @@
 import uuid
 from datetime import date, timedelta
 
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.response import Response
@@ -86,7 +87,12 @@ class EntregasView(_DaCasa):
         dia = _dia(request.query_params.get('dia'))
         origem = origem_da_base(base)
         fila, pelo_app = fila_para_sair(base, dia)
-        rotas = rotas_com_tudo().filter(loja=base, dia=dia).exclude(status=Rota.Status.CANCELADA).order_by('numero')
+        do_dia = Q(dia=dia)
+        if dia == timezone.localdate():
+            # Rota esquecida aberta (celular morreu) aparece para ser resolvida ou cancelada.
+            do_dia |= Q(dia__lt=dia, status__in=Rota.ATIVAS)
+        rotas = (rotas_com_tudo().filter(do_dia, loja=base).exclude(status=Rota.Status.CANCELADA)
+                 .order_by('dia', 'numero'))
         ocupados = set(Rota.objects.filter(loja=base, status__in=Rota.ATIVAS).values_list('entregador_id', flat=True))
         entregadores = [{
             'id': str(e.pk), 'nome': e.nome, 'telefone': e.telefone, 'no_turno': e.no_turno,

@@ -18,6 +18,7 @@ from apps.entregas.services.tracado import tracar
 from apps.stores.models import Store
 
 _TTL = int(timedelta(hours=12).total_seconds())
+_ETA_VALE = timedelta(minutes=5)  # fila parada: o ETA anda com o relógio (Directions vem do cache)
 
 
 def _livres(no_turno):
@@ -121,9 +122,10 @@ def recomendar(base: Store, dia: date, *, forcar: bool = False, agora: datetime 
     chave = f'entregas:rec:{base.pk}:{dia.isoformat()}'
     guardado = cache.get(chave)
     if guardado and not forcar:
-        if guardado['fp'] == impressao:
+        idade = agora - datetime.fromisoformat(guardado['em'])
+        if guardado['fp'] == impressao and idade < _ETA_VALE:
             return {**guardado['resultado'], 'desatualizada': False}
-        if agora - datetime.fromisoformat(guardado['em']) < timedelta(seconds=RECALCULO_MINIMO_S):
+        if guardado['fp'] != impressao and idade < timedelta(seconds=RECALCULO_MINIMO_S):
             return {**guardado['resultado'], 'desatualizada': True}
 
     resultado = _calcular(base, dia, agora, fila, no_turno, livres, origem)

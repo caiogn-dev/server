@@ -10,3 +10,4 @@ RECALCULO_MINIMO_S = 20       # recomendação não recalcula mais rápido que i
 CODIGO_VALIDADE_MIN = 30      # código de 6 dígitos para entrar no app
 PAGAMENTO_PADRAO = {'base': '8.00', 'por_km': '1.00', 'km_incluidos': '3'}  # dono, 08/12
 COR_NEUTRA = '#71717A'
+ERROS_DE_CODIGO_POR_MINUTO = 30  # todas as tentativas erradas de entrar no app, somadas

@@ -1,4 +1,5 @@
 """API do app do entregador (spec §6.6). Prefixo /api/v1/entregador/. Só `TokenDoEntregador`."""
+from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
 from rest_framework.response import Response
@@ -7,6 +8,7 @@ from rest_framework.views import APIView
 from apps.entregas.api.serializacao import rota_do_app, rotas_com_tudo
 from apps.entregas.autenticacao import EhEntregador, EntrarThrottle, TokenDoEntregador
 from apps.entregas.models import Parada, Rota
+from apps.entregas.regras import ERROS_DE_CODIGO_POR_MINUTO
 from apps.entregas.services.acesso import entrar_com_codigo
 from apps.entregas.services.andamento import (
     ForaDeRota, iniciar_rota, marcar_entregue, marcar_nao_entregue, registrar_posicao,
@@ -15,14 +17,25 @@ from apps.entregas.services.fluxo import RotaInvalida
 from apps.entregas.services.grupo import registros_do_entregador
 
 
+_ERROS_KEY = 'entregas:entrar:erros'
+
+
 class EntrarView(APIView):
     authentication_classes = []
     permission_classes = []
     throttle_classes = [EntrarThrottle]
 
     def post(self, request):
+        # Teto global de erros: trocar de IP não dá mais chutes (código de 6 dígitos, 30 min).
+        if (cache.get(_ERROS_KEY) or 0) >= ERROS_DE_CODIGO_POR_MINUTO:
+            return Response({'detail': 'Muitas tentativas. Espere um minuto.'}, status=429)
         achou = entrar_com_codigo(request.data.get('codigo'))
         if achou is None:
+            cache.add(_ERROS_KEY, 0, 60)
+            try:
+                cache.incr(_ERROS_KEY)
+            except ValueError:  # venceu entre o add e o incr
+                cache.set(_ERROS_KEY, 1, 60)
             return Response({'detail': 'Código inválido ou vencido.'}, status=400)
         entregador, token = achou
         return Response({'token': token, 'entregador': {'id': str(entregador.pk), 'nome': entregador.nome},

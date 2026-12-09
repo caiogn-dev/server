@@ -29,7 +29,7 @@ def acompanhar_status_a_mao(sender, instance, created, **kwargs):
 def _acompanhar(pedido):
     from apps.entregas.models import Parada, Rota
     from apps.entregas.services.andamento import concluir_se_acabou
-    from apps.entregas.services.fluxo import _cancelar
+    from apps.entregas.services.fluxo import _cancelar, _retracar, avisar_entregador
 
     paradas = Parada.objects.filter(pedidos=pedido, status=Parada.Status.PENDENTE,
                                     rota__status__in=Rota.ATIVAS).select_related('rota')
@@ -51,5 +51,10 @@ def _acompanhar(pedido):
                     resto.save(update_fields=['ordem', 'updated_at'])
         if not rota.paradas.exists():
             _cancelar(rota)
-        else:
-            concluir_se_acabou(rota)
+        elif not concluir_se_acabou(rota):
+            # O entregador precisa saber que esse pedido não vai mais (antes do app, só tem o WhatsApp).
+            rota_pk = rota.pk
+            if rota.status == Rota.Status.ENVIADA:
+                transaction.on_commit(lambda: _retracar(rota_pk))
+            else:
+                transaction.on_commit(lambda: avisar_entregador(Rota.objects.get(pk=rota_pk)))

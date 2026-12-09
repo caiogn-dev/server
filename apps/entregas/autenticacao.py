@@ -37,5 +37,10 @@ class EhEntregador(BasePermission):
 
 
 class EntrarThrottle(AnonRateThrottle):
+    """10 tentativas/min por IP. IP = CF-Connecting-IP (a Cloudflare sobrescreve) ou o do socket —
+    nunca o X-Forwarded-For, que o cliente forja à vontade."""
     scope = 'entregador_entrar'
     rate = '10/minute'
+
+    def get_ident(self, request):
+        return request.META.get('HTTP_CF_CONNECTING_IP') or request.META.get('REMOTE_ADDR') or ''

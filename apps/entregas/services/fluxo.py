@@ -7,7 +7,9 @@ import logging
 from datetime import datetime
 from decimal import Decimal
 
-from django.db import IntegrityError, transaction
+import zlib
+
+from django.db import connection, transaction
 from django.db.models import Max
 from django.utils import timezone
 
@@ -33,10 +35,6 @@ class RotaInvalida(Exception):
 
 def _numero(pedido) -> str:
     return marca_do_pedido(pedido)['numero_no_canal']
-
-
-def _travar(pedidos) -> None:
-    list(StoreOrder.objects.select_for_update().filter(pk__in=[p.pk for p in pedidos]).values_list('pk', flat=True))
 
 
 def _validar_entregador(base: Store, entregador: Entregador) -> None:
@@ -95,11 +93,43 @@ def _decimal(valor, casas=6):
     return Decimal(str(round(valor, casas))) if valor is not None else None
 
 
-def _retracar(rota: Rota, agora: datetime | None = None) -> None:
-    """Renumera as paradas na ordem atual e refaz traçado, ETA, km e estimativa."""
+# Travas. Ordem sempre: casa (advisory) → rota → parada → pedidos (por pk). O Google
+# nunca é chamado com trava na mão: o plano é feito antes, a transação só grava.
+
+_TRAVA_ENTREGAS = 7_209  # namespace do pg_advisory_xact_lock deste módulo
+
+
+def _travar_a_casa(base: Store) -> None:
+    """Serializa envio e edição de rotas da casa (numeração do dia e pedidos trocando de rota)."""
+    chave = zlib.crc32(str(base.pk).encode()) - 2 ** 31
+    with connection.cursor() as cursor:
+        cursor.execute('SELECT pg_advisory_xact_lock(%s, %s)', [_TRAVA_ENTREGAS, chave])
+
+
+def _rota_travada(rota_pk) -> Rota:
+    return (Rota.objects.select_for_update(of=('self',)).select_related('loja', 'entregador')
+            .get(pk=rota_pk))
+
+
+def _travar(pedidos) -> dict:
+    """Trava os pedidos (sempre na mesma ordem) e devolve o status atual de cada um."""
+    return dict(StoreOrder.objects.select_for_update(of=('self',)).filter(pk__in=[p.pk for p in pedidos])
+                .order_by('pk').values_list('pk', 'status'))
+
+
+def _conferir_status(pedidos, status_atual: dict) -> None:
+    for p in pedidos:
+        if status_atual.get(p.pk) in _NAO_SAEM:
+            raise RotaInvalida(f'O pedido {_numero(p)} não pode sair.')
+
+
+def _grupos_da_rota(rota: Rota) -> tuple[list[Parada], list[list[StoreOrder]]]:
     paradas = list(rota.paradas.order_by('ordem').prefetch_related('pedidos'))
-    grupos = [list(p.pedidos.order_by('created_at')) for p in paradas]
-    planejadas, tracado = _planejar(rota.loja, grupos, rota.entregador, rota.iniciada_em or agora or timezone.now())
+    return paradas, [sorted(p.pedidos.all(), key=lambda x: x.created_at) for p in paradas]
+
+
+def _aplicar(rota: Rota, paradas: list[Parada], planejadas, tracado: Tracado) -> None:
+    """Grava o plano já calculado (sem Google): ordem, ponto, km, estimativa, ETA e o traçado."""
     for ordem, (parada, plano) in enumerate(zip(paradas, planejadas), start=1):
         parada.ordem = ordem
         parada.lat = _decimal(plano['ponto'].lat) if plano['ponto'] else None
@@ -114,11 +144,32 @@ def _retracar(rota: Rota, agora: datetime | None = None) -> None:
     rota.save(update_fields=['polyline', 'distancia_m', 'duracao_s', 'aproximado', 'updated_at'])
 
 
-def _gravar_paradas(rota: Rota, grupos: list[list[StoreOrder]], agora: datetime) -> None:
+def _criar_paradas(rota: Rota, grupos: list[list[StoreOrder]]) -> list[Parada]:
+    criadas = []
     for ordem, grupo in enumerate(grupos, start=1):
         parada = Parada.objects.create(rota=rota, ordem=ordem)
         parada.pedidos.set(grupo)
-    _retracar(rota, agora)
+        criadas.append(parada)
+    return criadas
+
+
+def _retracar(rota_pk) -> None:
+    """Refaz traçado/ETA de uma rota `enviada` que perdeu parada, fora de qualquer trava, e avisa o entregador.
+
+    ETA a partir do envio: `iniciar_rota` desloca tudo pela demora em sair.
+    """
+    rota = Rota.objects.select_related('loja', 'entregador').get(pk=rota_pk)
+    if rota.status != Rota.Status.ENVIADA:
+        return
+    paradas, grupos = _grupos_da_rota(rota)
+    planejadas, tracado = _planejar(rota.loja, grupos, rota.entregador, rota.enviada_em)
+    with transaction.atomic():
+        atual = _rota_travada(rota_pk)
+        atuais = list(atual.paradas.order_by('ordem'))
+        if atual.status != Rota.Status.ENVIADA or [p.pk for p in atuais] != [p.pk for p in paradas]:
+            return  # mudou no meio: quem mudou refaz
+        _aplicar(atual, atuais, planejadas, tracado)
+    _avisar_depois(atual)
 
 
 def _marcar_quem_leva(pedidos, entregador) -> None:
@@ -142,43 +193,39 @@ def _avisar_depois(rota: Rota) -> None:
 def enviar_rota(base: Store, entregador: Entregador, paradas: list[list[StoreOrder]], *, por=None,
                 agora: datetime | None = None) -> Rota:
     agora = agora or timezone.now()
+    pedidos = _validar_pedidos(base, paradas)
+    _validar_entregador(base, entregador)
+    planejadas, tracado = _planejar(base, paradas, entregador, agora)  # Google antes das travas
     with transaction.atomic():
-        pedidos = _validar_pedidos(base, paradas)
-        _travar(pedidos)
-        _validar_entregador(base, entregador)
+        _travar_a_casa(base)
+        _conferir_status(pedidos, _travar(pedidos))
         for p in pedidos:
             ocupada = _paradas_ocupadas(p).first()
             if ocupada is not None:
                 raise RotaInvalida(f'O pedido {_numero(p)} já está na rota {ocupada.rota.numero}.')
         dia = timezone.localdate(agora)
-        rota = None
-        for tentativa in range(2):
-            numero = (Rota.objects.filter(loja=base, dia=dia).aggregate(n=Max('numero'))['n'] or 0) + 1
-            try:
-                with transaction.atomic():
-                    rota = Rota.objects.create(loja=base, entregador=entregador, dia=dia, numero=numero,
-                                               criada_por=por, enviada_em=agora)
-                break
-            except IntegrityError:
-                if tentativa:
-                    raise
-        _gravar_paradas(rota, paradas, agora)
+        numero = (Rota.objects.filter(loja=base, dia=dia).aggregate(n=Max('numero'))['n'] or 0) + 1
+        rota = Rota.objects.create(loja=base, entregador=entregador, dia=dia, numero=numero,
+                                   criada_por=por, enviada_em=agora)
+        _aplicar(rota, _criar_paradas(rota, paradas), planejadas, tracado)
         _marcar_quem_leva(pedidos, entregador)
         _avisar_depois(rota)
     return rota
 
 
-def _tirar_pedido_de(parada: Parada, pedido: StoreOrder) -> None:
-    """Tira o pedido de uma parada de rota `enviada` (ele foi para outra rota)."""
+def _tirar_pedido_de(parada: Parada, pedido: StoreOrder) -> Rota | None:
+    """Tira o pedido de uma parada de rota `enviada` (ele foi para outra rota).
+
+    Devolve a rota se ela ainda tem paradas (precisa retraçar depois da transação).
+    """
     rota = parada.rota
     parada.pedidos.remove(pedido)
     if not parada.pedidos.exists():
         parada.delete()
     if not rota.paradas.exists():
         _cancelar(rota)
-        return
-    _retracar(rota)
-    _avisar_depois(rota)
+        return None
+    return rota
 
 
 def editar_rota(rota: Rota, *, entregador: Entregador | None = None,
@@ -186,62 +233,83 @@ def editar_rota(rota: Rota, *, entregador: Entregador | None = None,
     if rota.status != Rota.Status.ENVIADA:
         raise RotaInvalida('A rota já saiu.')
     base = rota.loja
-    agora = timezone.now()
+    pedidos = _validar_pedidos(base, paradas) if paradas is not None else []
+    if entregador is not None:
+        _validar_entregador(base, entregador)
+    quem = entregador or rota.entregador
+    # Plano (Google) antes das travas; ETA a partir do envio.
+    plano = _planejar(base, paradas, quem, rota.enviada_em) if paradas is not None else None
+    retracar_depois = []
     with transaction.atomic():
-        if entregador is not None and entregador.pk != rota.entregador_id:
-            _validar_entregador(base, entregador)
-            rota.entregador = entregador
-            rota.save(update_fields=['entregador', 'updated_at'])
+        _travar_a_casa(base)
+        atual = _rota_travada(rota.pk)
+        if atual.status != Rota.Status.ENVIADA:
+            raise RotaInvalida('A rota já saiu.')
+        antigo = atual.entregador_id
+        if entregador is not None and entregador.pk != antigo:
+            atual.entregador = entregador
+            atual.save(update_fields=['entregador', 'updated_at'])
         if paradas is not None:
-            pedidos = _validar_pedidos(base, paradas)
-            _travar(pedidos)
+            _conferir_status(pedidos, _travar(pedidos))
             for p in pedidos:
-                for ocupada in _paradas_ocupadas(p, exceto=rota):
+                for ocupada in _paradas_ocupadas(p, exceto=atual):
                     if ocupada.rota.status != Rota.Status.ENVIADA:
                         raise RotaInvalida(f'O pedido {_numero(p)} já saiu na rota {ocupada.rota.numero}.')
-                    _tirar_pedido_de(ocupada, p)
+                    outra = _tirar_pedido_de(ocupada, p)
+                    if outra is not None and outra.pk not in retracar_depois:
+                        retracar_depois.append(outra.pk)
             novos = {p.pk for p in pedidos}
-            sairam = StoreOrder.objects.filter(paradas_de_entrega__rota=rota).exclude(pk__in=novos).distinct()
-            _marcar_quem_leva(sairam.filter(entregador=rota.entregador_id), None)
-            rota.paradas.all().delete()
-            _gravar_paradas(rota, paradas, agora)
-        _marcar_quem_leva(StoreOrder.objects.filter(paradas_de_entrega__rota=rota).distinct(), rota.entregador)
-        _avisar_depois(rota)
-    return rota
+            sairam = StoreOrder.objects.filter(paradas_de_entrega__rota=atual).exclude(pk__in=novos).distinct()
+            _marcar_quem_leva(sairam.filter(entregador=antigo), None)
+            atual.paradas.all().delete()
+            _aplicar(atual, _criar_paradas(atual, paradas), *plano)
+        elif atual.entregador_id != antigo:
+            regra = regra_de_pagamento(base.metadata)
+            for parada in atual.paradas.all():
+                parada.estimativa = estimativa_ao_entregador(atual.entregador, parada.km, regra)
+                parada.save(update_fields=['estimativa', 'updated_at'])
+        _marcar_quem_leva(StoreOrder.objects.filter(paradas_de_entrega__rota=atual).distinct(), atual.entregador)
+        _avisar_depois(atual)
+    for pk in retracar_depois:
+        _retracar(pk)
+    rota.refresh_from_db()
+    return atual
 
 
 def cancelar_rota(rota: Rota) -> Rota:
-    if rota.status not in Rota.ATIVAS:
-        raise RotaInvalida('A rota já terminou.')
     with transaction.atomic():
-        _cancelar(rota)
+        atual = _rota_travada(rota.pk)
+        if atual.status not in Rota.ATIVAS:
+            raise RotaInvalida('A rota já terminou.')
+        _cancelar(atual)
         pendentes = StoreOrder.objects.filter(
-            paradas_de_entrega__rota=rota, paradas_de_entrega__status=Parada.Status.PENDENTE,
-            entregador=rota.entregador_id,
+            paradas_de_entrega__rota=atual, paradas_de_entrega__status=Parada.Status.PENDENTE,
+            entregador=atual.entregador_id,
         ).distinct()
         _marcar_quem_leva(pendentes, None)
-    return rota
+    rota.refresh_from_db()
+    return atual
 
 
 def tirar_parada(parada: Parada) -> None:
-    if parada.status != Parada.Status.PENDENTE:
-        raise RotaInvalida('Essa entrega já foi resolvida.')
-    rota = parada.rota
-    if rota.status == Rota.Status.EM_ANDAMENTO:
-        # Na rua o pedido já saiu: vira "não entregue" e volta para a fila.
-        from apps.entregas.services.andamento import marcar_nao_entregue
-        marcar_nao_entregue(parada, 'Tirada da rota pelo painel')
-        return
-    if rota.status != Rota.Status.ENVIADA:
-        raise RotaInvalida('A rota já terminou.')
     with transaction.atomic():
+        rota = _rota_travada(parada.rota_id)
+        parada = Parada.objects.select_for_update(of=('self',)).select_related('rota').get(pk=parada.pk)
+        if parada.status != Parada.Status.PENDENTE:
+            raise RotaInvalida('Essa entrega já foi resolvida.')
+        if rota.status == Rota.Status.EM_ANDAMENTO:
+            # Na rua o pedido já saiu: vira "não entregue" e volta para a fila.
+            from apps.entregas.services.andamento import marcar_nao_entregue
+            marcar_nao_entregue(parada, 'Tirada da rota pelo painel')
+            return
+        if rota.status != Rota.Status.ENVIADA:
+            raise RotaInvalida('A rota já terminou.')
         _marcar_quem_leva(parada.pedidos.filter(entregador=rota.entregador_id), None)
         parada.delete()
         if not rota.paradas.exists():
             _cancelar(rota)
             return
-        _retracar(rota)
-        _avisar_depois(rota)
+    _retracar(rota.pk)
 
 
 def previa_da_rota(base: Store, paradas: list[list[StoreOrder]], *, agora: datetime | None = None) -> dict:
@@ -259,13 +327,24 @@ def previa_da_rota(base: Store, paradas: list[list[StoreOrder]], *, agora: datet
     }
 
 
+_CANAL_NO_TEXTO = {'ifood': 'iFood', '99food': '99'}
+
+
+def _cabecalho_da_marca(pedido) -> str:
+    """Qual sacola é: a marca e, no iFood/99, o número que está na comanda e no app (spec §6.8)."""
+    marca = marca_do_pedido(pedido)
+    canal = _CANAL_NO_TEXTO.get(marca['canal'])
+    return f"*{marca['nome']} · {canal} #{marca['numero_no_canal']}*" if canal else f"*{marca['nome']}*"
+
+
 def texto_da_rota(rota: Rota) -> str:
     # `.all()` + ordenação aqui: aproveita o prefetch do painel (sem consulta por rota).
     paradas = sorted(rota.paradas.all(), key=lambda p: p.ordem)
     n = len(paradas)
     blocos = [f'Rota {rota.numero} · {n} entrega' + ('' if n == 1 else 's')]
     for parada in paradas:
-        textos = [texto_para_entregador(p) for p in sorted(parada.pedidos.all(), key=lambda p: p.created_at)]
+        textos = [f'{_cabecalho_da_marca(p)}\n{texto_para_entregador(p)}'
+                  for p in sorted(parada.pedidos.all(), key=lambda p: p.created_at)]
         blocos.append(f'{parada.ordem}. ' + '\n\n'.join(textos))
     return '\n\n'.join(blocos)
 

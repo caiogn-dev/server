@@ -11,7 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.entregas.models import Parada, Rota
-from apps.entregas.services.fluxo import RotaInvalida
+from apps.entregas.services.fluxo import RotaInvalida, _rota_travada
 from apps.stores.models import StoreOrder
 from apps.stores.services.order_service import OrderService
 
@@ -31,23 +31,35 @@ def _limpar_posicao(rota: Rota) -> list[str]:
 def iniciar_rota(rota: Rota, *, agora=None) -> int:
     """Rota sai: pedidos pendentes → out_for_delivery. Devolve quantos ainda estavam na cozinha."""
     agora = agora or timezone.now()
-    if rota.status != Rota.Status.ENVIADA:
-        raise RotaInvalida('A rota já saiu.' if rota.status == Rota.Status.EM_ANDAMENTO else 'A rota já terminou.')
     with transaction.atomic():
-        pedidos = StoreOrder.objects.filter(
-            paradas_de_entrega__rota=rota, paradas_de_entrega__status=Parada.Status.PENDENTE).distinct()
+        atual = _rota_travada(rota.pk)  # dois toques em "Iniciar": o segundo espera e vê que já saiu
+        if atual.status != Rota.Status.ENVIADA:
+            raise RotaInvalida(
+                'A rota já saiu.' if atual.status == Rota.Status.EM_ANDAMENTO else 'A rota já terminou.')
+        ids = list(StoreOrder.objects.filter(paradas_de_entrega__rota=atual,
+                                             paradas_de_entrega__status=Parada.Status.PENDENTE)
+                   .values_list('pk', flat=True).distinct())
+        # Trava e relê o status (FOR UPDATE não aceita DISTINCT): cancelado no meio não sai.
+        pedidos = StoreOrder.objects.select_for_update(of=('self',)).filter(pk__in=ids).order_by('pk')
         em_preparo = 0
         for pedido in pedidos:
             em_preparo += pedido.status in ('confirmed', 'preparing')
             if pedido.status not in _SAIU_OU_ACABOU:
                 OrderService().update_status(pedido, 'out_for_delivery')
-        atraso = agora - rota.enviada_em
-        for parada in rota.paradas.filter(eta__isnull=False):
+        atraso = agora - atual.enviada_em
+        for parada in atual.paradas.filter(eta__isnull=False):
             parada.eta = parada.eta + atraso
             parada.save(update_fields=['eta', 'updated_at'])
-        rota.status, rota.iniciada_em = Rota.Status.EM_ANDAMENTO, agora
-        rota.save(update_fields=['status', 'iniciada_em', 'updated_at'])
+        atual.status, atual.iniciada_em = Rota.Status.EM_ANDAMENTO, agora
+        atual.save(update_fields=['status', 'iniciada_em', 'updated_at'])
+    rota.refresh_from_db()
     return em_preparo
+
+
+def _parada_travada(parada: Parada) -> Parada:
+    _rota_travada(parada.rota_id)
+    return (Parada.objects.select_for_update(of=('self',)).select_related('rota__loja', 'rota__entregador')
+            .get(pk=parada.pk))
 
 
 def _resolver(parada: Parada):
@@ -58,30 +70,34 @@ def _resolver(parada: Parada):
 
 
 def marcar_entregue(parada: Parada, *, agora=None) -> Rota:
-    _resolver(parada)
     agora = agora or timezone.now()
     with transaction.atomic():
+        atual = _parada_travada(parada)
+        _resolver(atual)
         # Parada resolvida ANTES dos pedidos: o receiver do status à mão a encontra já fechada.
-        parada.status, parada.resolvida_em = Parada.Status.ENTREGUE, agora
-        parada.save(update_fields=['status', 'resolvida_em', 'updated_at'])
-        for pedido in parada.pedidos.all():
+        atual.status, atual.resolvida_em = Parada.Status.ENTREGUE, agora
+        atual.save(update_fields=['status', 'resolvida_em', 'updated_at'])
+        for pedido in atual.pedidos.select_for_update(of=('self',)).order_by('pk'):
             if pedido.status not in _RESOLVIDOS:
                 OrderService().update_status(pedido, 'delivered')
-        concluir_se_acabou(parada.rota, agora=agora)
-    return parada.rota
+        concluir_se_acabou(atual.rota, agora=agora)
+    parada.refresh_from_db()
+    return atual.rota
 
 
 def marcar_nao_entregue(parada: Parada, motivo: str, *, agora=None) -> Rota:
     motivo = (motivo or '').strip()
     if not motivo:
         raise RotaInvalida('Diga o motivo.')
-    _resolver(parada)
     agora = agora or timezone.now()
     with transaction.atomic():
-        parada.status, parada.motivo, parada.resolvida_em = Parada.Status.NAO_ENTREGUE, motivo[:200], agora
-        parada.save(update_fields=['status', 'motivo', 'resolvida_em', 'updated_at'])
-        concluir_se_acabou(parada.rota, agora=agora)
-    return parada.rota
+        atual = _parada_travada(parada)
+        _resolver(atual)
+        atual.status, atual.motivo, atual.resolvida_em = Parada.Status.NAO_ENTREGUE, motivo[:200], agora
+        atual.save(update_fields=['status', 'motivo', 'resolvida_em', 'updated_at'])
+        concluir_se_acabou(atual.rota, agora=agora)
+    parada.refresh_from_db()
+    return atual.rota
 
 
 def concluir_se_acabou(rota: Rota, *, agora=None) -> bool:

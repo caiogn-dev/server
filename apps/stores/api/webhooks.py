@@ -678,8 +678,12 @@ class OrderByTokenView(APIView):
 
             # Módulo de entregas (09/12): a rota do pedido; o mapa do entregador
             # só aparece quando é a vez deste cliente.
-            from apps.entregas.services.cliente import entrega_para_cliente
-            response_data['entrega'] = entrega_para_cliente(order)
+            from apps.entregas.services import cliente as entregas_cliente
+            try:
+                response_data['entrega'] = entregas_cliente.entrega_para_cliente(order)
+            except Exception:
+                logger.exception('entregas: entrega do pedido %s', order.pk)
+                response_data['entrega'] = None
 
             return Response(response_data)
         
