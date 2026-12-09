@@ -7,6 +7,4 @@ class EntregasConfig(AppConfig):
     verbose_name = 'Entregas'
 
     def ready(self):
-        import contextlib
-        with contextlib.suppress(ImportError):
-            from apps.entregas import signals  # noqa: F401
+        from apps.entregas import signals  # noqa: F401

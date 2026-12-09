@@ -227,8 +227,13 @@ def tirar_parada(parada: Parada) -> None:
     if parada.status != Parada.Status.PENDENTE:
         raise RotaInvalida('Essa entrega já foi resolvida.')
     rota = parada.rota
+    if rota.status == Rota.Status.EM_ANDAMENTO:
+        # Na rua o pedido já saiu: vira "não entregue" e volta para a fila.
+        from apps.entregas.services.andamento import marcar_nao_entregue
+        marcar_nao_entregue(parada, 'Tirada da rota pelo painel')
+        return
     if rota.status != Rota.Status.ENVIADA:
-        raise RotaInvalida('A rota já saiu.')
+        raise RotaInvalida('A rota já terminou.')
     with transaction.atomic():
         _marcar_quem_leva(parada.pedidos.filter(entregador=rota.entregador_id), None)
         parada.delete()
