@@ -83,3 +83,37 @@ def rota_dict(rota: Rota, origem, agora=None) -> dict:
             'pedidos': [pedido_resumo(pedido, origem) for pedido in p.pedidos.all()],
         } for p in paradas],
     }
+
+
+def rota_do_app(rota: Rota) -> dict:
+    """O que o celular do entregador recebe: sem itens nem total do pedido (spec §6.6)."""
+    from apps.entregas.services.adaptador import origem_da_base
+
+    origem = origem_da_base(rota.loja)
+    paradas = sorted(rota.paradas.all(), key=lambda p: p.ordem)
+
+    def _parada(p):
+        pedidos = list(p.pedidos.all())
+        primeiro = pedidos[0] if pedidos else None
+        endereco = primeiro.delivery_address if primeiro and isinstance(primeiro.delivery_address, dict) else {}
+        notas = [x.delivery_notes.strip() for x in pedidos if (x.delivery_notes or '').strip()]
+        return {
+            'id': str(p.pk), 'ordem': p.ordem, 'status': p.status,
+            'lat': _num(p.lat), 'lng': _num(p.lng), 'endereco': p.endereco,
+            'complemento': str(endereco.get('complemento') or endereco.get('complement') or ''),
+            'referencia': ' · '.join(dict.fromkeys(notas)),
+            'eta': _iso(p.eta),
+            'pedidos': [{
+                'id': str(x.pk), 'marca': marca_do_pedido(x), 'cliente': x.customer_name,
+                'telefone': x.customer_phone, 'cobranca': cobranca_da_entrega(x),
+                'em_preparo': x.status in ('confirmed', 'preparing'),
+            } for x in pedidos],
+        }
+
+    return {
+        'id': str(rota.pk), 'numero': rota.numero, 'dia': rota.dia.isoformat(), 'status': rota.status,
+        'polyline': rota.polyline, 'aproximado': rota.aproximado,
+        'origem': {'lat': origem.lat if origem else None, 'lng': origem.lng if origem else None,
+                   'nome': rota.loja.name},
+        'paradas': [_parada(p) for p in paradas],
+    }

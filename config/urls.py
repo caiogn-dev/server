@@ -76,6 +76,9 @@ urlpatterns = [
         path('core/', include('apps.core.urls')),
         path('auth/', include('apps.core.auth.urls')),
 
+        # App do entregador (módulo de entregas, 09/12) — autenticação própria
+        path('entregador/', include('apps.entregas.urls_entregador')),
+
         # Global GEO/MAPS endpoints (must be before stores/ to avoid catch-all)
         path('maps/', include('apps.stores.api.geo_maps_urls')),
 

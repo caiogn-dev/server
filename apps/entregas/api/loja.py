@@ -8,6 +8,7 @@ from rest_framework.response import Response
 
 from apps.entregas.api.serializacao import pedido_resumo, rota_dict, rotas_com_tudo
 from apps.entregas.models import Parada, Rota
+from apps.entregas.services.acesso import gerar_codigo_app
 from apps.entregas.services.adaptador import origem_da_base
 from apps.entregas.services.andamento import iniciar_rota, marcar_entregue, marcar_nao_entregue
 from apps.entregas.services.fila import fila_para_sair
@@ -189,3 +190,14 @@ class TurnoView(_DaCasa):
         entregador.no_turno = no_turno
         entregador.save(update_fields=['no_turno', 'updated_at'])
         return Response({'id': str(entregador.pk), 'nome': entregador.nome, 'no_turno': entregador.no_turno})
+
+
+class CodigoAppView(_DaCasa):
+    """Código de 6 dígitos para o entregador entrar no app (vale 30 min, uma vez)."""
+
+    def post(self, request, store_slug, pk):
+        entregador = self.entregador(self.base(request, store_slug), pk)
+        if not entregador.is_active:
+            return _erro('Entregador desligado.')
+        codigo, expira = gerar_codigo_app(entregador)
+        return Response({'codigo': codigo, 'expira_em': expira.isoformat()})
