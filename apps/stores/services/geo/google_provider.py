@@ -419,6 +419,58 @@ class GoogleMapsProvider:
             'arrival': legs[-1].get('end_location', {}) if legs else {},
         }
 
+    def route_with_stops(
+        self,
+        origin: Tuple[float, float],
+        stops: list,
+        *,
+        optimize: bool,
+    ) -> Optional[Dict]:
+        """Rota com paradas (módulo de entregas, 09/12): a última parada é o destino,
+        as outras vão como waypoints — com `optimize:true` o Google devolve a melhor
+        ordem pelo caminho de rua. Falha (rede, status, chave) → None, nunca exceção."""
+        if not self.api_key or not stops:
+            return None
+        destino, meio = stops[-1], stops[:-1]
+        params = {
+            'origin': f'{origin[0]},{origin[1]}',
+            'destination': f'{destino[0]},{destino[1]}',
+            'mode': 'driving',
+            'language': 'pt-BR',
+            'region': 'br',
+            'key': self.api_key,
+        }
+        if meio:
+            params['waypoints'] = ('optimize:true|' if optimize else '') + '|'.join(f'{a},{b}' for a, b in meio)
+        try:
+            response = requests.get(GOOGLE_DIRECTIONS_URL, params=params, timeout=15)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Google directions com paradas falhou: %s", exc)
+            return None
+        if payload.get('status') != 'OK' or not payload.get('routes'):
+            logger.warning("Google directions com paradas devolveu %s (%s paradas)", payload.get('status'), len(stops))
+            return None
+        route = payload['routes'][0]
+        legs = route.get('legs') or []
+        if len(legs) != len(stops):
+            logger.warning("Google directions com paradas: %s trechos para %s paradas", len(legs), len(stops))
+            return None
+        ordem_meio = route.get('waypoint_order') if (optimize and meio) else list(range(len(meio)))
+        trechos = [
+            {'distancia_m': int(leg.get('distance', {}).get('value', 0)),
+             'duracao_s': int(leg.get('duration', {}).get('value', 0))}
+            for leg in legs
+        ]
+        return {
+            'ordem': [*ordem_meio, len(stops) - 1],
+            'trechos': trechos,
+            'polyline': route.get('overview_polyline', {}).get('points') or '',
+            'distancia_m': sum(t['distancia_m'] for t in trechos),
+            'duracao_s': sum(t['duracao_s'] for t in trechos),
+        }
+
     def autosuggest(
         self,
         query: str,
