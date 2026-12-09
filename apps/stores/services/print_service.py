@@ -549,6 +549,12 @@ def _numero_do_app(order):
     return dados.get('numero') if isinstance(dados, dict) else None
 
 
+def _nome_da_marca(order: StoreOrder) -> str:
+    # Import aqui: `apps.entregas.services.marca` importa `_numero_do_app` deste módulo.
+    from apps.entregas.services.marca import marca_do_pedido
+    return marca_do_pedido(order)['nome']
+
+
 def payload_do_pedido(order: StoreOrder, *, template: str) -> dict:
     # Combos ligados a uma linha de item são pulados no loop de combos abaixo
     # (evita duplicar a linha), então os sabores escolhidos precisam entrar
@@ -618,7 +624,9 @@ def payload_do_pedido(order: StoreOrder, *, template: str) -> dict:
         'generated_at': timezone.now().isoformat(),
         'store': {
             'id': str(order.store_id),
-            'name': order.store.name,
+            # Pedido do iFood sai com a submarca que o cliente comprou (Agrião tem
+            # ~12 marcas no iFood); o logo continua o da cozinha.
+            'name': _nome_da_marca(order),
             'logo_escpos': build_store_logo_escpos(order.store),
             'slug': order.store.slug,
             'phone': order.store.phone or order.store.whatsapp_number or '',
