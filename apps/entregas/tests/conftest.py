@@ -17,6 +17,15 @@ def sem_google(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def cache_limpo():
+    """Recomendação e traçado ficam no cache: um teste não herda o do outro."""
+    from django.core.cache import cache
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def sem_whatsapp(monkeypatch):
     try:
         from apps.entregas.services import fluxo
