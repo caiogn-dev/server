@@ -27,7 +27,9 @@ SEMANA.update({'saturday': {'open': '08:00', 'close': '17:00', 'is_open': False}
 PROGRAMADA = {
     'ativo': True, 'corte': '17:00',
     'faixas': [{'ate_km': 8.99, 'taxa': 10}, {'ate_km': 10.99, 'taxa': 12}],
-    'regioes': [{'name': 'Taquaralto', 'keywords': ['taquaralto'], 'taxa': 25}],
+    'alcance_km': 30,
+    'regioes': [{'name': 'Taquaralto', 'keywords': ['taquaralto'], 'taxa': 25},
+                {'name': 'Taquari', 'keywords': ['taquari'], 'taxa': 28}],
     'progressivo': [{'a_partir_de': 0, 'cliente_paga': 80}, {'a_partir_de': 59.90, 'cliente_paga': 48}],
 }
 
@@ -117,6 +119,33 @@ class TestCheckoutProgramado:
         assert pedido.delivery_fee == Decimal('35.00')
 
 
+TAQUARI_FORA = {'fee': None, 'distance_km': 23.2, 'zone_name': None, 'available': False,
+                'is_valid': False, 'message': 'Endereço muito longe (23.2 km, máximo 16 km)'}
+
+
+@pytest.mark.django_db
+class TestBairroAlemDoRaioSoProgramado:
+    """Dono, 08/12: "libera esses bairros apenas como programadas"."""
+
+    def test_taquari_programado_vira_pedido_com_a_rota(self, loja):
+        pedido = _pedir(loja, _sacola(loja), agora=datetime(2026, 12, 7, 10, 0, tzinfo=TZ), data=TER,
+                        cotacao=dict(TAQUARI_FORA), endereco='Rua 10, Taquari, Palmas - TO')
+        assert pedido.delivery_fee == Decimal('22.40')      # 28 x 80%
+        programada = pedido.metadata['delivery_quote']['programada']
+        assert programada['so_programada'] is True
+        assert programada['regiao'] == 'Taquari'
+
+    def test_taquari_para_hoje_continua_fora(self, loja):
+        with pytest.raises(ValueError, match='muito longe'):
+            _pedir(loja, _sacola(loja), agora=datetime(2026, 12, 7, 10, 0, tzinfo=TZ),
+                   cotacao=dict(TAQUARI_FORA), endereco='Rua 10, Taquari, Palmas - TO')
+
+    def test_longe_sem_bairro_da_lista_continua_fora(self, loja):
+        with pytest.raises(ValueError, match='muito longe'):
+            _pedir(loja, _sacola(loja), agora=datetime(2026, 12, 7, 10, 0, tzinfo=TZ), data=TER,
+                   cotacao=dict(TAQUARI_FORA), endereco='Rodovia TO-050, Porto Nacional - TO')
+
+
 # ── cotação da vitrine e app-config ─────────────────────────────────────────
 
 @pytest.mark.django_db
@@ -147,6 +176,17 @@ class TestCotacaoOferecePrograma:
         assert oferta['regiao'] == 'Taquaralto'
         assert corpo['subtotal_da_cotacao'] is None     # sem carrinho: o checkout recota
 
+    def test_alem_do_raio_oferece_so_programada(self, loja):
+        longe = {'success': False, 'fee': None, 'distance_km': 23.2,
+                 'reason': 'Endereço muito longe (23.2 km, máximo 16 km)'}
+        r = self._cotar(loja, datetime(2026, 12, 7, 10, 0, tzinfo=TZ), 'Rua 10, Taquari, Palmas - TO', longe)
+        corpo = r.json()
+        assert corpo['fee'] is None                      # no dia continua fora
+        oferta = corpo['oferta_programada']
+        assert oferta['so_programada'] is True
+        assert oferta['fee'] == 22.4
+        assert oferta['data'] == '2026-12-08'
+
     def test_sexta_a_noite_oferece_segunda(self, loja):
         r = self._cotar(loja, datetime(2026, 12, 11, 20, 0, tzinfo=TZ))
         assert r.json()['oferta_programada']['data'] == '2026-12-14'
@@ -160,7 +200,7 @@ class TestCotacaoOferecePrograma:
         from rest_framework.test import APIClient
         entrega = APIClient().get(f'/api/v1/stores/{loja.slug}/app-config/').json()['delivery']
         assert entrega['entrega_programada'] == {
-            'corte': '17:00', 'regioes': ['Taquaralto'], 'gratis_a_partir_de': None,
+            'corte': '17:00', 'regioes': ['Taquaralto', 'Taquari'], 'gratis_a_partir_de': None,
         }
 
     def test_loja_sem_programada_nao_anuncia(self, loja):

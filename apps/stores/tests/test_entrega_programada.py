@@ -277,3 +277,109 @@ class TestVitrine(SimpleTestCase):
 
     def test_sem_config_nao_anuncia(self):
         self.assertIsNone(ep.para_vitrine(LojaFalsa()))
+
+
+# ── bairros além do raio do dia: só programados (dono, 08/12 noite) ─────────
+
+CONFIG_ALCANCE = {
+    **CONFIG,
+    'alcance_km': 30,
+    'regioes': CONFIG['regioes'] + [{'name': 'Taquari', 'keywords': ['taquari'], 'taxa': 28}],
+}
+TAQUARI = {'name': 'Taquari', 'taxa': 28}
+
+
+def _fora_do_raio(distancia):
+    return {'fee': None, 'delivery_fee': None, 'is_valid': False, 'available': False,
+            'distance_km': distancia, 'zone_name': None,
+            'message': f'Endereço muito longe ({distancia} km, máximo 16 km)'}
+
+
+class TestSoProgramadaAlemDoRaio(SimpleTestCase):
+    """Dono, 08/12: "libera esses bairros apenas como programadas". Onde a
+    entrega do dia não chega (Taquari a 23 km; a Cê vai até 16), o bairro da
+    lista entra SÓ programado, pela taxa da rota da Aurora. Sem bairro da
+    lista, além do alcance ou para hoje: continua fora."""
+
+    def setUp(self):
+        self.loja = LojaFalsa(CONFIG_ALCANCE)
+        self.agora = _as(SEG, 10, 0)
+
+    def test_bairro_da_lista_alem_do_raio_entra_programado(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertEqual(c['fee'], 22.4)            # 28 x 80%
+        self.assertEqual(c['delivery_fee'], 22.4)
+        self.assertTrue(c['available'])
+        self.assertTrue(c['is_valid'])
+        self.assertEqual(c['zone_name'], 'Taquari')
+        self.assertTrue(c['programada']['aplicado'])
+        self.assertTrue(c['programada']['so_programada'])
+        self.assertIsNone(c['programada']['taxa_do_dia'])
+        self.assertEqual(c['programada']['regiao'], 'Taquari')
+
+    def test_pedido_grande_nao_paga_frete(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('129.90'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertEqual(c['fee'], 0.0)
+
+    def test_para_hoje_continua_fora(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('39.99'), SEG,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertIsNone(c['fee'])
+        self.assertFalse(c['available'])
+
+    def test_depois_do_corte_da_vespera_continua_fora(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=_as(SEG, 17, 30))
+        self.assertIsNone(c['fee'])
+
+    def test_sem_bairro_da_lista_continua_fora(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('39.99'), TER,
+                                    regiao=None, agora=self.agora)
+        self.assertIsNone(c['fee'])
+
+    def test_alem_do_alcance_continua_fora(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(31.0), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertIsNone(c['fee'])
+
+    def test_sem_distancia_continua_fora(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(None), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertIsNone(c['fee'])
+
+    def test_loja_sem_alcance_configurado_nao_libera(self):
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), LojaFalsa(CONFIG), Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertIsNone(c['fee'])
+
+    def test_dentro_do_raio_nao_mexe(self):
+        original = _cotacao(40.0, 19.0)
+        c = ep.liberar_fora_da_area(dict(original), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        self.assertEqual(c, original)
+
+    def test_aplicar_depois_nao_cobra_de_novo(self):
+        # O checkout chama `aplicar` em seguida: não pode recalcular em cima.
+        c = ep.liberar_fora_da_area(_fora_do_raio(23.2), self.loja, Decimal('39.99'), TER,
+                                    regiao=TAQUARI, agora=self.agora)
+        c2 = ep.aplicar(dict(c), self.loja, Decimal('39.99'), TER, regiao=TAQUARI, agora=self.agora)
+        self.assertEqual(c2['fee'], 22.4)
+        self.assertTrue(c2['programada']['so_programada'])
+
+    def test_oferta_alem_do_raio_vem_marcada(self):
+        o = ep.oferta(_fora_do_raio(23.2), self.loja, None, regiao=TAQUARI, agora=self.agora)
+        self.assertEqual(o['fee'], 22.4)
+        self.assertTrue(o['so_programada'])
+        self.assertIsNone(o['economia'])
+        self.assertEqual(o['data'], '2026-12-08')
+        self.assertEqual(o['regiao'], 'Taquari')
+
+    def test_oferta_alem_do_raio_sem_bairro_nao_existe(self):
+        self.assertIsNone(ep.oferta(_fora_do_raio(23.2), self.loja, None, regiao=None, agora=self.agora))
+
+    def test_oferta_dentro_do_raio_nao_e_so_programada(self):
+        o = ep.oferta(_cotacao(40.0, 19.0), self.loja, Decimal('59.90'),
+                      regiao={'name': 'Taquaralto', 'taxa': 25}, agora=self.agora)
+        self.assertFalse(o['so_programada'])

@@ -1059,6 +1059,27 @@ class CheckoutService:
                 )
                 delivery_info = CheckoutService.normalize_delivery_quote(delivery_info)
         
+        # Calculate subtotal — select_related avoids N+1 on unit_price access.
+        # Antes da checagem de área: o bairro além do raio do dia pode entrar
+        # programado, e a taxa da rota depende do valor do pedido.
+        subtotal = Decimal('0')
+        for item in cart.items.select_related('product', 'variant').all():
+            subtotal += item.subtotal
+        for combo_item in cart.combo_items.select_related('combo').all():
+            subtotal += combo_item.subtotal
+
+        # Dono, 08/12 noite: "libera esses bairros apenas como programadas".
+        # Bairro da lista da programada que a entrega do dia não alcança vira
+        # entrega SÓ com data programada (até o corte da véspera).
+        if (
+            delivery_info.get('fee') is None and trusted_delivery_fee is None
+            and delivery_payload and delivery_payload.get('method') == 'delivery'
+        ):
+            from apps.stores.services.entrega_programada import liberar_fora_da_area
+            delivery_info = liberar_fora_da_area(
+                dict(delivery_info), store, subtotal, scheduled_date, regiao=regiao_programada,
+            )
+
         if delivery_info.get('fee') is None:
             raise ValueError(delivery_info.get('message') or 'Endereço fora da área de entrega')
 
@@ -1079,13 +1100,6 @@ class CheckoutService:
             delivery_payload['address'] = delivery_address
 
         delivery_fee = Decimal(str(delivery_info['fee']))
-        
-        # Calculate subtotal — select_related avoids N+1 on unit_price access
-        subtotal = Decimal('0')
-        for item in cart.items.select_related('product', 'variant').all():
-            subtotal += item.subtotal
-        for combo_item in cart.combo_items.select_related('combo').all():
-            subtotal += combo_item.subtotal
 
         if regiao is not None:
             from apps.stores.services.regioes_de_entrega import RegiaoRecusou, agora_na_loja

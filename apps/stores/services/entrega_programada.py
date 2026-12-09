@@ -18,7 +18,14 @@ muda — o que está em `frete_gratis` e na taxa por km/zona continua valendo.
             {'a_partir_de': 0, 'cliente_paga': 80},
             {'a_partir_de': 129.90, 'cliente_paga': 0},
         ],
+        'alcance_km': 30,          # opcional: bairro da lista além do raio do dia
     }
+
+Bairro além do raio do dia (dono, 08/12 noite: "libera esses bairros apenas
+como programadas"): com `alcance_km`, um endereço que a entrega do dia recusa
+por distância entra SÓ programado quando o pino casa com um bairro da lista e
+a rota tem até `alcance_km`. Sem bairro da lista, para hoje ou depois do corte:
+continua fora. Sem `alcance_km`, nada muda.
 
 "Véspera" é o dia anterior à data de entrega, não o último dia aberto: pedido
 de sábado ou domingo até 17h para segunda é programado — a loja não abre no
@@ -69,6 +76,7 @@ class Config:
     faixas: tuple = ()          # ((ate_km, taxa), ...) em ordem crescente de km
     regioes: tuple = ()         # zonas no formato de fixed_price_zones + 'taxa'
     progressivo: tuple = field(default=())  # ((a_partir_de, pct), ...) crescente
+    alcance_km: Optional[Decimal] = None    # bairro da lista além do raio do dia
 
 
 def config(store) -> Optional[Config]:
@@ -98,11 +106,13 @@ def config(store) -> Optional[Config]:
         if a_partir is not None and pct is not None and 0 <= pct <= 100:
             degraus.append((a_partir, pct))
 
+    alcance = _decimal(bruto.get('alcance_km'))
     return Config(
         corte=_hora(bruto.get('corte')),
         faixas=tuple(sorted(faixas)),
         regioes=tuple(regioes),
         progressivo=tuple(sorted(degraus)),
+        alcance_km=alcance if alcance is not None and alcance > 0 else None,
     )
 
 
@@ -208,11 +218,55 @@ def _valor_programado(cfg, cotacao, subtotal, regiao) -> Optional[tuple]:
     return valor, base, pct
 
 
+def _so_na_programada(cfg, cotacao, subtotal, regiao) -> Optional[tuple]:
+    """(valor, base, pct) para o bairro da lista que a entrega do dia não alcança."""
+    fora = cotacao.get('fee') is None or cotacao.get('available') is False
+    if not fora or cfg.alcance_km is None or not regiao:
+        return None
+    km = _decimal(cotacao.get('distance_km'))
+    if km is None or km > cfg.alcance_km:
+        return None
+    base = _decimal(regiao.get('taxa'))
+    if base is None:
+        return None
+    pct = percentual(cfg, subtotal)
+    return (base * pct / Decimal(100)).quantize(CENTAVO), base, pct
+
+
+def liberar_fora_da_area(cotacao: dict, store, subtotal, data_entrega, regiao: Optional[dict] = None,
+                         agora: Optional[datetime] = None) -> dict:
+    """Fora do raio do dia, o bairro da lista vira entrega — só se o pedido é programado."""
+    if not e_programada(store, data_entrega, agora):
+        return cotacao
+    calculo = _so_na_programada(config(store), cotacao, subtotal, regiao)
+    if calculo is None:
+        return cotacao
+    valor, base, pct = calculo
+    return {
+        **cotacao,
+        'fee': float(valor),
+        'delivery_fee': float(valor),
+        'available': True,
+        'is_valid': True,
+        'zone_name': regiao.get('name'),
+        'programada': {
+            'aplicado': True,
+            'so_programada': True,
+            'taxa_do_dia': None,
+            'taxa_da_rota': float(base),
+            'cliente_paga_pct': float(pct),
+            'regiao': regiao.get('name'),
+        },
+    }
+
+
 def aplicar(cotacao: dict, store, subtotal, data_entrega, regiao: Optional[dict] = None,
             agora: Optional[datetime] = None) -> dict:
     """Troca a taxa do dia pela da programada quando o pedido é programado E sai mais barato."""
     if not e_programada(store, data_entrega, agora):
         return cotacao
+    if (cotacao.get('programada') or {}).get('so_programada'):
+        return cotacao  # já é a taxa da rota (liberar_fora_da_area)
     cfg = config(store)
     calculo = _valor_programado(cfg, cotacao, subtotal, regiao)
     if calculo is None:
@@ -242,7 +296,11 @@ def oferta(cotacao: dict, store, subtotal, regiao: Optional[dict] = None,
     data = primeira_data(store, agora)
     if data is None:
         return None
+    so_programada = False
     calculo = _valor_programado(cfg, cotacao, subtotal, regiao)
+    if calculo is None:
+        calculo = _so_na_programada(cfg, cotacao, subtotal, regiao)
+        so_programada = calculo is not None
     if calculo is None:
         return None
     valor, _base, pct = calculo
@@ -259,7 +317,9 @@ def oferta(cotacao: dict, store, subtotal, regiao: Optional[dict] = None,
         'prazo': prazo(cfg, data).isoformat(),
         'corte': cfg.corte.strftime('%H:%M'),
         'fee': float(valor),
-        'economia': float((do_dia - valor).quantize(CENTAVO)),
+        # Além do raio do dia não há "economia": no dia nem entrega.
+        'economia': None if so_programada else float((do_dia - valor).quantize(CENTAVO)),
+        'so_programada': so_programada,
         'cliente_paga_pct': float(pct),
         'regiao': (regiao or {}).get('name'),
     }

@@ -24,6 +24,10 @@ from apps.stores.services import entrega_programada as ep
 CONFIG = {
     'ativo': True,
     'corte': '17:00',
+    # Dono 08/12 noite: "libera esses bairros apenas como programadas" — bairro
+    # da lista além dos 16 km do dia (Taquari, Bertaville…) entra SÓ programado,
+    # até 30 km de rota.
+    'alcance_km': 30,
     # Tabela "programada" da Aurora por km de ROTA (ate_km inclusivo).
     'faixas': [
         {'ate_km': 3, 'taxa': 7},
