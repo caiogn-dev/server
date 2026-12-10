@@ -63,13 +63,27 @@ def _h(token):
     return {'HTTP_AUTHORIZATION': f'Entregador {token}'}
 
 
-def test_codigo_vale_uma_vez(cli_dono, app, ce, felipe):
+def test_codigo_entra_de_novo_enquanto_vale(cli_dono, app, ce, felipe):
+    """10/12: o entregador saiu do app (reinstalou, tocou em Sair) e o mesmo
+    código não servia mais — o dono tinha de gerar outro a cada vez. Agora o
+    código vale os 30 min inteiros; entrar de novo ainda derruba o celular anterior."""
     r = cli_dono.post(f'/api/v1/stores/{ce.slug}/entregadores/{felipe.pk}/codigo-app/')
     codigo = r.data['codigo']
     assert re.fullmatch(r'\d{6}', codigo) and r.data['expira_em']
     r = app.post(APP + 'entrar/', {'codigo': codigo}, format='json')
     assert r.status_code == 200 and r.data['entregador']['nome'] == 'Felipe' and r.data['loja']['nome'] == ce.name
-    assert app.post(APP + 'entrar/', {'codigo': codigo}, format='json').status_code == 400
+    primeiro = r.data['token']
+    r = app.post(APP + 'entrar/', {'codigo': codigo}, format='json')
+    assert r.status_code == 200
+    assert entregador_do_token(primeiro) is None and entregador_do_token(r.data['token']) == felipe
+
+
+def test_codigo_novo_mata_o_anterior(app, felipe):
+    velho, _ = gerar_codigo_app(felipe)
+    novo, _ = gerar_codigo_app(felipe)
+    if velho != novo:
+        assert app.post(APP + 'entrar/', {'codigo': velho}, format='json').status_code == 400
+    assert app.post(APP + 'entrar/', {'codigo': novo}, format='json').status_code == 200
 
 
 def test_codigo_vencido(app, felipe):

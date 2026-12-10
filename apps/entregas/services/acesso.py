@@ -2,6 +2,10 @@
 
 O token não fica no banco, só o sha256 dele. Entrar de novo troca o token: o
 celular antigo sai.
+
+O código vale os 30 minutos inteiros, mesmo depois de usado (10/12): o
+entregador que saiu do app (reinstalou, tocou em Sair) entra de novo com o
+mesmo código, sem o dono gerar outro. Gerar um código novo mata o anterior.
 """
 import hashlib
 import secrets
@@ -42,10 +46,10 @@ def entrar_com_codigo(codigo: str) -> tuple[Entregador, str] | None:
     if entregador is None:
         return None
     token = secrets.token_urlsafe(32)
-    # Filtro pelo código na própria escrita: dois celulares com o mesmo código, só um entra.
-    usado = Entregador.objects.filter(pk=entregador.pk, codigo_app=codigo).update(
-        codigo_app='', codigo_app_expira=None, token_app_hash=_hash(token), app_ultimo_acesso=agora,
-        updated_at=agora)
+    # Filtro pelo código na própria escrita: se o dono gerou outro no meio, este não entra.
+    # Dois celulares com o mesmo código: o último a entrar fica, o anterior sai.
+    usado = Entregador.objects.filter(pk=entregador.pk, codigo_app=codigo, codigo_app_expira__gt=agora).update(
+        token_app_hash=_hash(token), app_ultimo_acesso=agora, updated_at=agora)
     if not usado:
         return None
     entregador.token_app_hash, entregador.app_ultimo_acesso = _hash(token), agora
