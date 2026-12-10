@@ -15,10 +15,10 @@ docker exec pastita_web python manage.py shell -c "
 from django.urls import reverse
 from apps.stores.models import Entregador
 from apps.entregas.services.ganhos import ganhos_do_entregador
-print('rota', reverse('entregador-ganhos'))
+print('ROTA', reverse('entregador-ganhos'))
 for e in Entregador.objects.filter(is_active=True)[:5]:
-    g = ganhos_do_entregador([e]); print(e.nome[:14], 'hoje', g['hoje'], 'mes', g['mes'])
-" 2>&1 | grep -E '^(rota|[A-Za-zÀ-ú])' | tail -6
+    g = ganhos_do_entregador([e]); print('LINHA', e.nome[:14], 'hoje', g['hoje'], 'mes', g['mes'])
+" 2>&1 | grep -E '^(ROTA|LINHA)' || true
 echo "sem token (espera 401): $(docker exec pastita_web curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/v1/entregador/ganhos/ 2>/dev/null || echo '?')"
 docker ps --format '{{.Names}} {{.Status}}' | grep -E 'pastita_(web|celery)'
 echo "502 no nginx nos últimos 2 min: $(docker logs --since 2m pastita_nginx 2>&1 | grep -c '" 502 ' || true)"
