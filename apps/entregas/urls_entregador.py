@@ -11,4 +11,5 @@ urlpatterns = [
     path('paradas/<uuid:pk>/nao-entregue/', entregador.NaoEntregueView.as_view(),
          name='entregador-parada-nao-entregue'),
     path('posicao/', entregador.PosicaoView.as_view(), name='entregador-posicao'),
+    path('ganhos/', entregador.GanhosView.as_view(), name='entregador-ganhos'),
 ]

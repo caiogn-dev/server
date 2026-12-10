@@ -14,6 +14,7 @@ from apps.entregas.services.andamento import (
     ForaDeRota, iniciar_rota, marcar_entregue, marcar_nao_entregue, registrar_posicao,
 )
 from apps.entregas.services.fluxo import RotaInvalida
+from apps.entregas.services.ganhos import ganhos_do_entregador
 from apps.entregas.services.grupo import registros_do_entregador
 
 
@@ -77,6 +78,13 @@ class RotasView(_DoEntregador):
         # Ativas de qualquer dia: rota esquecida aberta aparece para ser resolvida.
         rotas = self.minhas_rotas(request).filter(status__in=Rota.ATIVAS).order_by('dia', 'numero')
         return Response({'rotas': [rota_do_app(r) for r in rotas]})
+
+
+class GanhosView(_DoEntregador):
+    """Hoje, semana, mês e os últimos dias: o frete das entregas dele."""
+
+    def get(self, request):
+        return Response(ganhos_do_entregador(self.registros(request)))
 
 
 class IniciarView(_DoEntregador):
