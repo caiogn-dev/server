@@ -567,6 +567,13 @@ class CustomerIdentityService:
             if delivery_method == "delivery"
             else None
         )
+        # Sem rua, bairro, número, complemento, referência nem CEP não há lugar:
+        # o registro só herdou cidade e UF da loja. Virava um "Palmas, TO" novo a
+        # cada pedido (sem chave de lugar nenhum se reconhece) e tomava o padrão
+        # do endereço bom (10/12: 10 clientes da Cê com cópias).
+        if normalized_address and not any(normalized_address.get(c) for c in (
+                "street", "number", "complement", "neighborhood", "reference", "zip_code")):
+            normalized_address = None
 
         profile_updates = []
         if normalized_phone and profile.phone != normalized_phone:

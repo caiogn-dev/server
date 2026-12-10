@@ -17,6 +17,7 @@ from apps.stores.metrics import inicio_do_dia
 from datetime import timedelta
 
 from apps.stores.models import Store, StoreOrder, StoreOrderItem, StoreCustomer, StoreProduct
+from apps.stores.models.customer import StoreCustomerAddress
 from apps.stores.services.realtime_service import broadcast_order_event
 from apps.stores.services.order_service import OrderService
 from apps.stores.services.print_service import enqueue_order_print_job
@@ -1481,3 +1482,23 @@ class StoreCustomerViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         customer = self.get_object()
         customer.update_stats()
         return Response(StoreCustomerSerializer(customer).data)
+
+    @action(detail=True, methods=['delete'], url_path=r'enderecos/(?P<endereco_id>[0-9a-f-]+)')
+    def excluir_endereco(self, request, pk=None, endereco_id=None):
+        """Lixeirinha da ficha: apaga UM endereço do cliente (repetido, errado).
+
+        Antes só dava para apagar dentro de "Editar", reenviando a lista
+        inteira. Se o apagado era o padrão, o mais recente que sobrou vira o
+        padrão — o checkout e o "Novo pedido" sempre têm onde entregar.
+        """
+        customer = self.get_object()  # escopo da loja: cliente de outra loja é 404
+        endereco = get_object_or_404(StoreCustomerAddress, pk=endereco_id, customer=customer)
+        with transaction.atomic():
+            era_padrao = endereco.is_default
+            endereco.delete()
+            if era_padrao:
+                novo = customer.address_list.order_by('-created_at').first()
+                if novo:
+                    novo.set_as_default()
+        customer = self.get_queryset().get(pk=customer.pk)  # address_list recarregado
+        return Response(StoreCustomerSerializer(customer, context={'request': request}).data)
