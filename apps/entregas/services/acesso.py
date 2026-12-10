@@ -36,6 +36,16 @@ def gerar_codigo_app(entregador: Entregador) -> tuple[str, datetime]:
     return codigo, expira
 
 
+def abrir_sessao(entregador: Entregador, *, agora=None) -> str:
+    """Token novo para o celular (o anterior sai). Usado pelo entrar com WhatsApp."""
+    agora = agora or timezone.now()
+    token = secrets.token_urlsafe(32)
+    Entregador.objects.filter(pk=entregador.pk).update(
+        token_app_hash=_hash(token), app_ultimo_acesso=agora, updated_at=agora)
+    entregador.token_app_hash, entregador.app_ultimo_acesso = _hash(token), agora
+    return token
+
+
 def entrar_com_codigo(codigo: str) -> tuple[Entregador, str] | None:
     codigo = str(codigo or '').strip()
     if len(codigo) != 6 or not codigo.isdigit():

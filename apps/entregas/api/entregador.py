@@ -15,6 +15,7 @@ from apps.entregas.services.andamento import (
 )
 from apps.entregas.services.fluxo import RotaInvalida
 from apps.entregas.services.ganhos import ganhos_do_entregador
+from apps.entregas.services import pelo_whatsapp
 from apps.entregas.services.grupo import registros_do_entregador
 
 
@@ -41,6 +42,52 @@ class EntrarView(APIView):
         entregador, token = achou
         return Response({'token': token, 'entregador': {'id': str(entregador.pk), 'nome': entregador.nome},
                          'loja': {'nome': entregador.store.name}})
+
+
+def _sessao(entregador, token) -> dict:
+    return {'token': token, 'entregador': {'id': str(entregador.pk), 'nome': entregador.nome},
+            'loja': {'nome': entregador.store.name}}
+
+
+_NAO_CADASTRADO = 'Esse número não está cadastrado como entregador. Peça para a loja cadastrar o seu WhatsApp.'
+
+
+class _PeloWhatsApp(APIView):
+    authentication_classes = []
+    permission_classes = []
+    throttle_classes = [EntrarThrottle]
+
+    def erro(self, exc):
+        if isinstance(exc, pelo_whatsapp.NumeroInvalido):
+            return Response({'detail': 'Digite o seu WhatsApp com DDD.'}, status=400)
+        if isinstance(exc, pelo_whatsapp.NaoCadastrado):
+            return Response({'detail': _NAO_CADASTRADO}, status=404)
+        if isinstance(exc, pelo_whatsapp.Espere):
+            return Response({'detail': str(exc), 'retry_after': exc.segundos}, status=429)
+        if isinstance(exc, pelo_whatsapp.EnvioFalhou):
+            return Response({'detail': 'Não deu para enviar pelo WhatsApp agora. Peça um código da loja.'}, status=503)
+        return Response({'detail': str(exc)}, status=400)
+
+
+class WhatsAppEnviarView(_PeloWhatsApp):
+    """Manda o código para o WhatsApp do entregador cadastrado."""
+
+    def post(self, request):
+        try:
+            pelo_whatsapp.enviar_codigo(request.data.get('telefone'))
+        except (pelo_whatsapp.NumeroInvalido, pelo_whatsapp.NaoCadastrado, pelo_whatsapp.Espere,
+                pelo_whatsapp.EnvioFalhou) as exc:
+            return self.erro(exc)
+        return Response({'enviado': True})
+
+
+class WhatsAppEntrarView(_PeloWhatsApp):
+    def post(self, request):
+        try:
+            entregador, token = pelo_whatsapp.entrar(request.data.get('telefone'), request.data.get('codigo'))
+        except (pelo_whatsapp.NumeroInvalido, pelo_whatsapp.NaoCadastrado, pelo_whatsapp.CodigoRecusado) as exc:
+            return self.erro(exc)
+        return Response(_sessao(entregador, token))
 
 
 class _DoEntregador(APIView):
