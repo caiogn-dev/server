@@ -370,7 +370,9 @@ class CheckoutService:
                     'store': order.store,
                     'coupon': coupon,
                     'code': (order.coupon_code or coupon.code or '').upper(),
-                    'amount': order.discount or 0,
+                    # Cupom de frete grátis não desconta subtotal: o valor do
+                    # resgate é o frete que ele zerou.
+                    'amount': (order.metadata or {}).get('frete_pelo_cupom') or order.discount or 0,
                     'customer_phone': order.customer_phone or '',
                 },
             )
@@ -840,6 +842,7 @@ class CheckoutService:
                 'discount': float(discount),
                 'discount_type': coupon.discount_type,
                 'discount_value': float(coupon.discount_value),
+                'frete_gratis': coupon.discount_type == StoreCoupon.DiscountType.FREE_DELIVERY,
             }
         
         except Exception as e:
@@ -1163,6 +1166,31 @@ class CheckoutService:
         delivery_info = aplicar_frete_gratis(delivery_info, store, subtotal)
         delivery_fee = Decimal(str(delivery_info['fee']))
 
+        # Cupom de FRETE GRÁTIS (prêmio da roleta, 11/12). Fica entre a
+        # promoção da loja e o pacote da carteira: se a loja já deu o frete, o
+        # cupom não é gasto; se o cupom zera, o cliente não queima uma entrega
+        # do pacote. Sem frete para zerar (retirada, frete 0) o cupom sai do
+        # pedido e continua com o cliente. Cupom inválido segue para a recusa
+        # padrão lá embaixo, que interrompe o checkout com o motivo.
+        frete_pelo_cupom = Decimal('0.00')
+        if coupon_code:
+            cupom_de_frete = StoreCoupon.objects.filter(
+                store=store, code__iexact=coupon_code, is_active=True,
+                discount_type=StoreCoupon.DiscountType.FREE_DELIVERY,
+            ).first()
+            if cupom_de_frete is not None:
+                if delivery_payload.get('method') != 'delivery' or delivery_fee <= 0:
+                    coupon_code = ''
+                else:
+                    valido, _motivo = cupom_de_frete.is_valid(
+                        subtotal=subtotal, user=cart.user,
+                        customer_phone=(customer_data.get('phone') or '').strip() or None,
+                    )
+                    if valido:
+                        frete_pelo_cupom = delivery_fee
+                        delivery_fee = Decimal('0.00')
+                        delivery_info = {**delivery_info, 'fee': 0.0, 'gratis_por_cupom': True}
+
         # Entrega grátis comprada com o pacote da carteira. Fica AQUI, depois da
         # promoção de frete da loja: se o pedido já ganhou frete grátis por
         # valor mínimo, não faz sentido gastar uma das entregas do cliente.
@@ -1401,6 +1429,7 @@ class CheckoutService:
                 # crédito só sai quando o pedido é PAGO, e nesse momento o
                 # carrinho e a sessão do navegador já não existem.
                 **({'indicado_por': indicado_por} if indicado_por else {}),
+                **({'frete_pelo_cupom': float(frete_pelo_cupom)} if frete_pelo_cupom > 0 else {}),
                 'customer': {
                     'user_id': str(customer_user.id) if customer_user else '',
                     'store_customer_id': str(store_customer.id) if store_customer else '',
@@ -3224,9 +3253,9 @@ class CheckoutService:
         Idempotente via `metadata['coupon_released']`: o Mercado Pago reenvia
         webhooks, e um segundo release devolveria uma vaga que não existe.
         """
-        if not order.coupon_code or order.discount <= 0:
-            return
         metadata = dict(order.metadata or {})
+        if not order.coupon_code or (order.discount <= 0 and not metadata.get('frete_pelo_cupom')):
+            return
         if metadata.get('coupon_released'):
             return
 

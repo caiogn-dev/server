@@ -1865,6 +1865,7 @@ class StoreCouponValidateView(APIView):
                 'code': resultado['code'],
                 'discount_type': resultado['discount_type'],
                 'discount_value': str(resultado['discount_value']),
+                'frete_gratis': bool(resultado.get('frete_gratis')),
                 'calculated_discount': str(Decimal(str(resultado['discount'])).quantize(Decimal('0.01'))),
             }
         })
