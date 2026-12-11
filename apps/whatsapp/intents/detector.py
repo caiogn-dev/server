@@ -60,6 +60,9 @@ class IntentType(Enum):
     # ===== Fidelidade =====
     LOYALTY_STATUS = "loyalty_status"        # "Meus pontos", "Cartão fidelidade"
 
+    # ===== Roleta de descontos (11/12) =====
+    ROLETA_CUPOM = "roleta_cupom"            # "Quero meu cupom RODA-7K2QX"
+
     # ===== Fallback =====
     UNKNOWN = "unknown"
     HUMAN_HANDOFF = "human_handoff"          # "Falar com atendente"
@@ -183,6 +186,11 @@ class IntentDetector:
             r'^(sim|s[ií]m|s|ok|okay|tá|ta|tá bom|ta bom|certo|pode ser|pode|claro|é isso|isso|ótimo|otimo|perfeito|combinado|fechado|fechou|vai|vamo|vamos|tô dentro|to dentro)[!.\s]*$',
             r'^(tudo (bem|certo|ok)|beleza|top|show|bora|pode|pode sim|com certeza|afirmativo)[!.\s]*$',
         ],
+        # Mensagem pronta do botão "Guardar meu cupom no WhatsApp" (roleta).
+        # O texto chega em minúsculas aqui (detect_regex usa message.lower()).
+        IntentType.ROLETA_CUPOM: [
+            r'\broda-[a-hj-np-z2-9]{5}\b',
+        ],
         IntentType.LOYALTY_STATUS: [
             r'\b(fidelidade|meus?\s+pontos?|quantos\s+pontos|cart[aã]o\s+fidelidade|salada\s+gr[aá]tis|meu\s+saldo)\b',
         ],
@@ -228,6 +236,8 @@ class IntentDetector:
         
         # Ordena por prioridade (mais específicos primeiro)
         priority_order = [
+            # Antes de CREATE_ORDER: "Quero meu cupom RODA-..." casaria "quero".
+            IntentType.ROLETA_CUPOM,
             IntentType.FRUSTRATION,
             IntentType.CREATE_ORDER,
             IntentType.CANCEL_ORDER,

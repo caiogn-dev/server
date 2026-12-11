@@ -9,6 +9,7 @@ from .greeting import GreetingHandler
 from .info import BusinessHoursHandler, ContactHandler, DeliveryInfoHandler, FAQHandler, LocationHandler
 from .interactive import InteractiveReplyHandler
 from .loyalty import LoyaltyStatusHandler
+from .roleta import RoletaCupomHandler
 from .order import CancelOrderHandler, CreateOrderHandler, QuickOrderHandler, TrackOrderHandler
 from .payment import CopyPixHandler, PaymentStatusHandler, ViewQRCodeHandler
 
@@ -52,6 +53,7 @@ HANDLER_MAP = {
     IntentType.UNKNOWN: UnknownHandler,
     IntentType.AFFIRMATIVE: AffirmativeHandler,
     IntentType.LOYALTY_STATUS: LoyaltyStatusHandler,
+    IntentType.ROLETA_CUPOM: RoletaCupomHandler,
 }
 
 
