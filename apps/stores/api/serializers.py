@@ -1441,6 +1441,7 @@ class StoreOrderCreateSerializer(serializers.Serializer):
         # Cupom (28/10): era gravado cru — sem conferir validade nem descontar.
         # Mesma conta do checkout; soma ao desconto manual do atendente.
         cupom = None
+        frete_pelo_cupom = Decimal('0.00')
         codigo_do_cupom = (validated_data.get('coupon_code') or '').strip()
         if codigo_do_cupom:
             from apps.stores.models import StoreCoupon
@@ -1450,6 +1451,14 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             )
             if not v.get('valid'):
                 raise serializers.ValidationError({'coupon_code': v.get('error') or 'Cupom inválido.'})
+            # Cupom de frete grátis (roleta, 11/12): zera o frete deste pedido;
+            # sem frete para zerar, recusa antes de gastar o cupom.
+            if v.get('frete_gratis'):
+                if validated_data.get('delivery_method') != 'delivery' or delivery_fee <= 0:
+                    raise serializers.ValidationError(
+                        {'coupon_code': 'Este pedido não tem frete para o cupom zerar.'})
+                frete_pelo_cupom = delivery_fee
+                delivery_fee = Decimal('0.00')
             cupom = StoreCoupon.objects.get(id=v['coupon_id'])
             # Reserva a vaga como o checkout (atômico; reverte com o pedido).
             if not cupom.increment_usage():
@@ -1495,6 +1504,8 @@ class StoreOrderCreateSerializer(serializers.Serializer):
             }
         if surcharge > 0:
             metadata['manual_surcharge'] = str(surcharge)
+        if frete_pelo_cupom > 0:
+            metadata['frete_pelo_cupom'] = float(frete_pelo_cupom)
         if discount > 0 or surcharge > 0 or adjustment_reason:
             metadata['manual_adjustment'] = {
                 'discount': str(discount),
@@ -2724,7 +2735,9 @@ class StoreCouponSerializer(ParceiroDoCupomMixin, serializers.ModelSerializer):
         read_only_fields = ['id', 'used_count', 'created_at', 'updated_at']
     
     def get_is_valid_now(self, obj):
-        valid, _ = obj.is_valid()
+        # Sem cliente em vista: só data/vaga/ativo (cupom da roleta não é
+        # "inválido" só porque a tela não sabe o telefone de quem girou).
+        valid, _ = obj.validade_basica()
         return valid
 
 

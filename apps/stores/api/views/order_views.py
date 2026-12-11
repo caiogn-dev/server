@@ -549,6 +549,13 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                     if not v.get('valid'):
                         raise DRFValidationError(
                             {'error': v.get('error') or 'Cupom inválido.', 'code': 'coupon_invalid'})
+                    # Cupom de frete grátis (roleta, 11/12): zera o frete do pedido.
+                    if v.get('frete_gratis'):
+                        if order.delivery_method != 'delivery' or (order.delivery_fee or _D('0')) <= 0:
+                            raise DRFValidationError({'error': 'Este pedido não tem frete para o cupom zerar.',
+                                                      'code': 'coupon_invalid'})
+                        metadata['frete_pelo_cupom'] = float(order.delivery_fee)
+                        order.delivery_fee = _D('0.00')
                     order.coupon_code = v['code']
                     order.discount = _D(str(v['discount'])).quantize(_D('0.01'))
                 else:

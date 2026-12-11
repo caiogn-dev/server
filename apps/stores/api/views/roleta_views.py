@@ -5,6 +5,8 @@ Desenho: docs/superpowers/specs/2026-12-11-roleta-de-descontos-design.md.
 from django.http import Http404
 from rest_framework import permissions, status
 from rest_framework.response import Response
+from rest_framework.settings import api_settings
+from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from apps.core.utils import normalize_phone_number
@@ -35,9 +37,26 @@ def _loja_ativa(store_slug) -> Store:
     return loja
 
 
+class RoletaGiroThrottle(SimpleRateThrottle):
+    """Limite próprio do giro, por IP, logado ou não (padrão 10/hora).
+
+    Não divide balde com o carrinho (public_write, 60/min) e vale também para
+    quem está logado: sem isso um script trocando telefone e aparelho girava
+    até tirar o 15% e cunhava milhares de cupons por hora.
+    """
+    scope = 'roleta_giro'
+    PADRAO = '10/hour'
+
+    def get_rate(self):
+        return api_settings.DEFAULT_THROTTLE_RATES.get(self.scope) or self.PADRAO
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': self.get_ident(request)}
+
+
 class RoletaGirarView(APIView):
     permission_classes = [permissions.AllowAny]
-    throttle_classes = [PublicWriteThrottle]
+    throttle_classes = [RoletaGiroThrottle]
 
     def post(self, request, store_slug):
         loja = _loja_ativa(store_slug)

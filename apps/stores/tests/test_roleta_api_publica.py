@@ -10,6 +10,14 @@ PREMIO = {'id': 'p10', 'tipo': 'percentual', 'valor': 10, 'texto_fatia': '10% OF
           'peso': 7, 'ativo': True}
 
 
+@pytest.fixture(autouse=True)
+def _limpa_limites():
+    # O giro tem limite próprio por IP (10/hora): sem limpar, os testes do
+    # arquivo se somariam no mesmo balde.
+    from django.core.cache import cache
+    cache.clear()
+
+
 @pytest.fixture
 def loja(db):
     dono = get_user_model().objects.create_user(username='dono_roleta_api', password='x')

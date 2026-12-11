@@ -124,15 +124,15 @@ class StoreCoupon(models.Model):
         pedidos = self.pedidos_de_verdade(user=user, customer_phone=customer_phone)
         return bool(pedidos is not None and pedidos.exists())
 
-    def is_valid(self, subtotal=None, user=None, customer_phone=None):
-        """Check if coupon is valid for use.
+    def validade_basica(self, subtotal=None):
+        """Ativo, dentro da data, com vaga e acima do mínimo — sem olhar QUEM usa.
 
-        `customer_phone` identifica o guest — o checkout do storefront é
-        guest-first, então limites por cliente precisam funcionar sem login.
+        É o que `calculate_discount` e o "válido agora" do painel precisam. Eles
+        não conhecem o cliente; se chamassem `is_valid()` sem telefone, a trava
+        do cupom da roleta recusaria e o desconto sairia R$ 0 com o cupom gasto
+        (achado da revisão final, 11/12).
         """
-        from django.db.models import Q
         now = timezone.now()
-
         if not self.is_active:
             return False, "Cupom inativo"
         if now < self.valid_from:
@@ -143,6 +143,17 @@ class StoreCoupon(models.Model):
             return False, "Limite de uso atingido"
         if subtotal and subtotal < self.min_purchase:
             return False, f"Valor mínimo de R$ {self.min_purchase:.2f}"
+        return True, None
+
+    def is_valid(self, subtotal=None, user=None, customer_phone=None):
+        """Check if coupon is valid for use.
+
+        `customer_phone` identifica o guest — o checkout do storefront é
+        guest-first, então limites por cliente precisam funcionar sem login.
+        """
+        valido, erro = self.validade_basica(subtotal)
+        if not valido:
+            return False, erro
         recusa = self._recusa_por_telefone(customer_phone)
         if recusa:
             return False, recusa
@@ -198,7 +209,7 @@ class StoreCoupon(models.Model):
         """Calculate discount amount for a given subtotal."""
         if self.discount_type == self.DiscountType.FREE_DELIVERY:
             return Decimal('0.00')
-        valid, _ = self.is_valid(subtotal)
+        valid, _ = self.validade_basica(subtotal)
         if not valid:
             return Decimal('0.00')
 

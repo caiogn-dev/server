@@ -45,6 +45,15 @@ class StoreCouponViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         termo = (params.get('search') or '').strip()
         if termo:
             qs = qs.filter(Q(code__icontains=termo) | Q(description__icontains=termo))
+        # Cupons da roleta (1 por giro premiado, 11/12) inundariam a lista:
+        # ficam fora por padrão e aparecem com ?origem=roleta.
+        if self.action == 'list':
+            if params.get('origem') == 'roleta':
+                qs = qs.filter(metadata__origem='roleta')
+            else:
+                # has_key explícito: exclude direto na chave do JSON também some
+                # com os cupons SEM a chave (NULL em SQL) — a lista ficava vazia.
+                qs = qs.exclude(Q(metadata__has_key='origem') & Q(metadata__origem='roleta'))
         vencido = params.get('expired')
         if vencido == 'true':
             qs = qs.filter(valid_until__lt=timezone.now())
@@ -103,7 +112,11 @@ class StoreCouponViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
 
         # Validação delegada ao modelo (nomes de campo corretos: usage_limit,
         # min_purchase, etc.) — evita AttributeError de campos inexistentes.
-        valid, error = coupon.is_valid(subtotal=subtotal)
+        # Com o telefone: cupom da roleta é preso ao número de quem girou.
+        valid, error = coupon.is_valid(
+            subtotal=subtotal,
+            customer_phone=(request.query_params.get('customer_phone') or '').strip() or None,
+        )
         if not valid:
             return Response({'valid': False, 'error': error})
 

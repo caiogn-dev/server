@@ -238,6 +238,8 @@ REST_FRAMEWORK = {
         # Cotação de frete: separada do carrinho (public_write), senão cotar
         # demais trava o "adicionar à sacola" (13/10).
         'frete': '60/minute',
+        # Giro da roleta de descontos (11/12): por IP, logado ou não.
+        'roleta_giro': '10/hour',
         # Auth: OTP brute-force protection — manter restritivo
         'auth': '10/minute',
         # Lead capture form — low rate to prevent spam

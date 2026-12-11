@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 11/12: roleta de descontos — fase 1 (backend). Commits 2d6635ef..c879d47.
+# 11/12: roleta de descontos — fase 1 (backend). Commits 2d6635ef..(revisão final).
 # Cupom de frete grátis + cupom preso ao telefone, configuração por loja,
 # giro/vista públicos, painel (config + resultados) e resposta do bot.
-# Os 7 arquivos já existentes estavam IGUAIS ao f7cb261f nos 3 containers
-# (conferido por md5): o cp leva só a roleta. Migrations 0115 (choices do
+# Os 11 arquivos já existentes estavam IGUAIS ao f7cb261f nos 3 containers
+# (conferido por md5): o cp leva só a roleta. Nenhum cupom em produção tinha
+# metadata.telefone (conferido): a trava nova não muda cupom existente. Migrations 0115 (choices do
 # cupom) e 0116 (2 tabelas novas) — só adicionam, sem lock longo.
 # A roleta nasce DESLIGADA em todas as lojas.
 set -euo pipefail
@@ -24,6 +25,10 @@ ARQS=(
   apps/whatsapp/intents/detector.py
   apps/whatsapp/intents/handlers/__init__.py
   apps/whatsapp/intents/handlers/roleta.py
+  apps/stores/api/views/coupon_views.py
+  apps/stores/api/serializers.py
+  apps/stores/api/views/order_views.py
+  config/settings/base.py
 )
 for A in "${ARQS[@]}"; do
   for c in pastita_web pastita_celery pastita_celery_beat; do

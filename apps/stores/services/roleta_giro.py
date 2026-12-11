@@ -133,7 +133,7 @@ def girar(store, telefone: str, dispositivo: str = '', user=None) -> dict:
     if not cfg['ativo'] or not any(p.get('ativo', True) for p in cfg['premios']):
         raise GiroRecusado('roleta_desligada')
     numero = normalize_phone_number(telefone or '')
-    if len(numero) < 10:
+    if not 10 <= len(numero) <= 15:  # E.164 tem no máximo 15 dígitos
         raise GiroRecusado('telefone_invalido')
     if cfg['publico'] == 'sem_conta' and user is not None and user.is_authenticated:
         raise GiroRecusado('publico')
