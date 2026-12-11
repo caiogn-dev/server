@@ -1660,10 +1660,13 @@ def _coords_from_maps_url(url):
         return None
     import re as _re
 
+    # Do mais confiável para o menos: `!3d!4d` é o PINO (o lugar); `@lat,lng`
+    # é o centro da tela de quem gerou o link. No link do Colégio Adventista
+    # (pedido da Milla, 11/12) o centro ficava 4 km a oeste do colégio.
     patterns = [
+        r'!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)',
         r'[?&](?:query|q|destination)=(-?\d{1,3}\.\d+)(?:%2C|,)\s*(-?\d{1,3}\.\d+)',
         r'@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)',
-        r'!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)',
     ]
 
     def _extract(text):
