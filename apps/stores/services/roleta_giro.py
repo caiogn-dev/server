@@ -88,7 +88,8 @@ def _cupom_ainda_vale(cupom) -> bool:
 
 def _ja_pediu(store, telefone: str) -> bool:
     from apps.stores.models import StoreOrder
-    # Mesmo critério de StoreCoupon.pedidos_de_verdade.
+    # metrics-ok: público "sem_pedido" da roleta usa a regra de VALIDADE de
+    # cupom (StoreCoupon.pedidos_de_verdade), não faturamento.
     return StoreOrder.objects.filter(store=store, customer_phone__in=phone_variants(telefone)).filter(
         Q(payment_status='paid') | ~Q(status__in=['pending', 'cancelled', 'failed'])
     ).exists()

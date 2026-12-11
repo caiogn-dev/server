@@ -84,10 +84,11 @@ def _cupom(loja, code):
     )
 
 
-def _usar(loja, cupom, status, payment_status, total):
+def _usar(loja, cupom, status, payment_status, total, frete='0'):
     pedido = StoreOrder.objects.create(store=loja, customer_name='C', customer_phone='5563999996719',
                                        status=status, payment_status=payment_status, coupon_code=cupom.code,
-                                       subtotal=Decimal(total), total=Decimal(total))
+                                       subtotal=Decimal(total), delivery_fee=Decimal(frete),
+                                       total=Decimal(total) + Decimal(frete))
     StoreCouponRedemption.objects.create(store=loja, coupon=cupom, order=pedido, code=cupom.code,
                                          amount=Decimal('4'))
 
@@ -103,7 +104,8 @@ def test_resultados(dono, loja):
                               cupom=cancelado)
     antigo = RoletaGiro.objects.create(store=loja, telefone='5563999990004', premio={'tipo': 'nada'})
     RoletaGiro.objects.filter(pk=antigo.pk).update(criado_em=timezone.now() - timedelta(days=40))
-    _usar(loja, pago, 'delivered', 'paid', '45.00')
+    # Vendas = regra de faturamento do núcleo (apps/stores/metrics): sem o frete.
+    _usar(loja, pago, 'delivered', 'paid', '45.00', frete='7.00')
     _usar(loja, cancelado, 'cancelled', 'pending', '60.00')
     # Cupom comum (fora da roleta) usado não conta.
     comum = StoreCoupon.objects.create(store=loja, code='BEMVINDO10', discount_type='percentage',

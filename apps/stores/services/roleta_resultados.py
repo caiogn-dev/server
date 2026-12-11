@@ -4,6 +4,8 @@ from datetime import timedelta
 from django.db.models import Q, Sum
 from django.utils import timezone
 
+from apps.stores.metrics.definicoes import apenas_receita, soma_de_venda
+
 PERIODOS = (7, 30, 90)
 
 
@@ -12,23 +14,27 @@ def _pct(parte, todo) -> float:
 
 
 def resultados_da_roleta(store, dias: int) -> dict:
-    from apps.stores.models import RoletaGiro, RoletaVista, StoreCouponRedemption
+    from apps.stores.models import RoletaGiro, RoletaVista, StoreCouponRedemption, StoreOrder
 
     dias = dias if dias in PERIODOS else 30
     desde_dia = timezone.localdate() - timedelta(days=dias - 1)
     desde = timezone.now() - timedelta(days=dias)
 
+    # metrics-ok: RoletaVista.total é contagem de aparições da roleta, não dinheiro.
     apareceu = RoletaVista.objects.filter(store=store, dia__gte=desde_dia).aggregate(t=Sum('total'))['t'] or 0
     giros = RoletaGiro.objects.filter(store=store, criado_em__gte=desde)
     total_giros = giros.count()
     ganhos = giros.filter(cupom__isnull=False)
     cupons_ganhos = ganhos.count()
-    # Pedido que vale como compra: mesmo critério de StoreCoupon.pedidos_de_verdade.
-    usados = StoreCouponRedemption.objects.filter(
-        store=store, coupon_id__in=ganhos.values('cupom_id'),
-    ).filter(Q(order__payment_status='paid') | ~Q(order__status__in=['pending', 'cancelled', 'failed']))
+    resgates = StoreCouponRedemption.objects.filter(store=store, coupon_id__in=ganhos.values('cupom_id'))
+    # metrics-ok: "cupom usado" segue a regra de VALIDADE de cupom
+    # (StoreCoupon.pedidos_de_verdade), não faturamento — vendas vêm do núcleo abaixo.
+    usados = resgates.filter(Q(order__payment_status='paid') | ~Q(order__status__in=['pending', 'cancelled', 'failed']))
     cupons_usados = usados.values('coupon_id').distinct().count()
-    vendas = usados.aggregate(t=Sum('order__total'))['t'] or 0
+    # Vendas com a roleta = faturamento pela regra do núcleo (pago, sem frete, sem teste).
+    vendas = apenas_receita(
+        StoreOrder.objects.filter(store=store, coupon_redemption__in=resgates),
+    ).aggregate(t=soma_de_venda())['t']
     return {
         'apareceu': apareceu,
         'giros': total_giros,
