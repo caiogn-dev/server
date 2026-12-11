@@ -63,3 +63,32 @@ class RoletaVistaView(APIView):
         if config_da_roleta(loja)['ativo']:
             RoletaVista.contar(loja)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ── Painel (Marketing › Roleta de descontos) ───────────────────────────
+
+from apps.stores.api.views.operacao_views import _DaLoja  # noqa: E402
+from apps.stores.services.roleta_config import aplicar_sugestoes, salvar_config  # noqa: E402
+from apps.stores.services.roleta_resultados import resultados_da_roleta  # noqa: E402
+
+
+class RoletaPainelView(_DaLoja):
+    def get(self, request, store_slug):
+        return Response(config_da_roleta(self.loja(request, store_slug)))
+
+    def put(self, request, store_slug):
+        return Response(salvar_config(self.loja(request, store_slug), request.data or {}))
+
+
+class RoletaSugestoesView(_DaLoja):
+    def post(self, request, store_slug):
+        return Response(aplicar_sugestoes(self.loja(request, store_slug)))
+
+
+class RoletaResultadosView(_DaLoja):
+    def get(self, request, store_slug):
+        try:
+            dias = int(request.query_params.get('dias') or 30)
+        except ValueError:
+            dias = 30
+        return Response(resultados_da_roleta(self.loja(request, store_slug), dias))
