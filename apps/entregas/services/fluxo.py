@@ -4,7 +4,7 @@ O status do pedido NÃO muda aqui: enviar só marca quem leva. A rota sai da loj
 quando o entregador (ou o painel) toca "Iniciar" — ver `andamento.py`.
 """
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import zlib
@@ -63,7 +63,8 @@ def _paradas_ocupadas(pedido, exceto: Rota | None = None):
     return qs.exclude(rota=exceto) if exceto is not None else qs
 
 
-def _planejar(base: Store, grupos: list[list[StoreOrder]], entregador, inicio: datetime):
+def _planejar(base: Store, grupos: list[list[StoreOrder]], entregador, inicio: datetime,
+              partida: Ponto | None = None):
     """Ponto, endereço, km, estimativa e ETA de cada parada na ordem dada + o traçado pela rua."""
     origem = origem_da_base(base)
     regra = regra_de_pagamento(base.metadata)
@@ -83,7 +84,9 @@ def _planejar(base: Store, grupos: list[list[StoreOrder]], entregador, inicio: d
     if origem is None:
         return paradas, Tracado([], [], [], '', 0, 0, True)
     no_mapa = [p for p in paradas if p['ponto'] is not None]
-    tracado = tracar(origem, [p['ponto'] for p in no_mapa], otimizar=False)
+    # Km e estimativa contam da loja (é o repasse); o trajeto e o horário, de onde
+    # o entregador está quando a rota já está na rua.
+    tracado = tracar(partida or origem, [p['ponto'] for p in no_mapa], otimizar=False)
     for parada, eta in zip(no_mapa, etas(inicio, tracado.duracoes_s)):
         parada['eta'] = eta
     return paradas, tracado
@@ -310,6 +313,62 @@ def tirar_parada(parada: Parada) -> None:
             _cancelar(rota)
             return
     _retracar(rota.pk)
+
+
+# Posição do GPS mais velha que isto não serve de partida: o celular pode ter
+# ficado sem sinal num lugar que o entregador já deixou.
+_POSICAO_VALE = timedelta(minutes=10)
+
+
+def _partida_na_rua(rota: Rota, agora: datetime) -> Ponto | None:
+    if rota.pos_lat is None or rota.pos_lng is None or rota.pos_em is None:
+        return None
+    if agora - rota.pos_em > _POSICAO_VALE:
+        return None
+    return Ponto(float(rota.pos_lat), float(rota.pos_lng))
+
+
+def reordenar_paradas(rota: Rota, ids_pendentes: list, *, agora: datetime | None = None) -> Rota:
+    """Nova ordem do que falta entregar, pedida pelo entregador (app) ou pela loja (painel).
+
+    Vale na hora: as paradas já resolvidas ficam na frente, como foram; as
+    pendentes seguem a lista recebida, que precisa ser exatamente o que falta.
+    Na rua, trajeto e previsões partem de onde o entregador está (GPS recente)
+    e de agora; ainda na loja, do envio, como no envio.
+    """
+    agora = agora or timezone.now()
+    rota = Rota.objects.select_related('loja', 'entregador').get(pk=rota.pk)
+    if rota.status not in Rota.ATIVAS:
+        raise RotaInvalida('A rota já terminou.')
+    paradas = list(rota.paradas.order_by('ordem').prefetch_related('pedidos'))
+    pendentes = {str(p.pk): p for p in paradas if p.status == Parada.Status.PENDENTE}
+    ids = [str(i) for i in (ids_pendentes or [])]
+    if not ids or len(ids) != len(set(ids)) or set(ids) != set(pendentes):
+        raise RotaInvalida('A rota mudou. Atualize e tente de novo.')
+    novas = [pendentes[i] for i in ids]
+    grupos = [sorted(p.pedidos.all(), key=lambda x: x.created_at) for p in novas]
+    na_rua = rota.status == Rota.Status.EM_ANDAMENTO
+    planejadas, tracado = _planejar(  # Google antes das travas
+        rota.loja, grupos, rota.entregador, agora if na_rua else rota.enviada_em,
+        partida=_partida_na_rua(rota, agora) if na_rua else None,
+    )
+    with transaction.atomic():
+        atual = _rota_travada(rota.pk)
+        agora_pendentes = set(atual.paradas.filter(status=Parada.Status.PENDENTE).values_list('pk', flat=True))
+        if atual.status != rota.status or {str(pk) for pk in agora_pendentes} != set(ids):
+            raise RotaInvalida('A rota mudou. Atualize e tente de novo.')
+        feitas = list(atual.paradas.exclude(status=Parada.Status.PENDENTE).order_by('ordem'))
+        for ordem, parada in enumerate(feitas, start=1):
+            if parada.ordem != ordem:
+                parada.ordem = ordem
+                parada.save(update_fields=['ordem', 'updated_at'])
+        for ordem, (parada, plano) in enumerate(zip(novas, planejadas), start=len(feitas) + 1):
+            parada.ordem, parada.eta = ordem, plano['eta']
+            parada.save(update_fields=['ordem', 'eta', 'updated_at'])
+        atual.polyline, atual.distancia_m = tracado.polyline, tracado.distancia_m
+        atual.duracao_s, atual.aproximado = tracado.duracao_s, tracado.aproximado
+        atual.save(update_fields=['polyline', 'distancia_m', 'duracao_s', 'aproximado', 'updated_at'])
+    return atual
 
 
 def previa_da_rota(base: Store, paradas: list[list[StoreOrder]], *, agora: datetime | None = None) -> dict:

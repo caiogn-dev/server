@@ -13,7 +13,7 @@ from apps.entregas.services.acesso import entrar_com_codigo
 from apps.entregas.services.andamento import (
     ForaDeRota, iniciar_rota, marcar_entregue, marcar_nao_entregue, registrar_posicao,
 )
-from apps.entregas.services.fluxo import RotaInvalida
+from apps.entregas.services.fluxo import RotaInvalida, reordenar_paradas
 from apps.entregas.services.ganhos import ganhos_do_entregador
 from apps.entregas.services import pelo_whatsapp
 from apps.entregas.services.grupo import registros_do_entregador
@@ -139,6 +139,15 @@ class IniciarView(_DoEntregador):
     def post(self, request, pk):
         em_preparo = iniciar_rota(self.rota(request, pk))
         return Response({'rota': self.rota_do_app(request, pk), 'em_preparo': em_preparo})
+
+
+class OrdemView(_DoEntregador):
+    """POST {paradas: [ids do que falta, na ordem nova]} — o entregador decide a ordem."""
+
+    @_acao
+    def post(self, request, pk):
+        reordenar_paradas(self.rota(request, pk), request.data.get('paradas') or [])
+        return Response({'rota': self.rota_do_app(request, pk)})
 
 
 class EntregueView(_DoEntregador):

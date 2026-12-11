@@ -9,6 +9,7 @@ urlpatterns = [
     path('entregas/previa/', loja.PreviaView.as_view(), name='entregas-previa'),
     path('entregas/rotas/', loja.RotasView.as_view(), name='entregas-rotas'),
     path('entregas/rotas/<uuid:pk>/', loja.RotaView.as_view(), name='entregas-rota'),
+    path('entregas/rotas/<uuid:pk>/ordem/', loja.OrdemDaRotaView.as_view(), name='entregas-rota-ordem'),
     path('entregas/rotas/<uuid:pk>/cancelar/', loja.CancelarRotaView.as_view(), name='entregas-rota-cancelar'),
     path('entregas/rotas/<uuid:pk>/iniciar/', loja.IniciarRotaView.as_view(), name='entregas-rota-iniciar'),
     path('entregas/paradas/<uuid:pk>/', loja.ParadaView.as_view(), name='entregas-parada'),

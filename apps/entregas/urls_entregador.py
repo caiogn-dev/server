@@ -9,6 +9,7 @@ urlpatterns = [
     path('whatsapp/entrar/', entregador.WhatsAppEntrarView.as_view(), name='entregador-whatsapp-entrar'),
     path('rotas/', entregador.RotasView.as_view(), name='entregador-rotas'),
     path('rotas/<uuid:pk>/iniciar/', entregador.IniciarView.as_view(), name='entregador-rota-iniciar'),
+    path('rotas/<uuid:pk>/ordem/', entregador.OrdemView.as_view(), name='entregador-rota-ordem'),
     path('paradas/<uuid:pk>/entregue/', entregador.EntregueView.as_view(), name='entregador-parada-entregue'),
     path('paradas/<uuid:pk>/nao-entregue/', entregador.NaoEntregueView.as_view(),
          name='entregador-parada-nao-entregue'),

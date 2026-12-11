@@ -14,7 +14,7 @@ from apps.entregas.services.adaptador import origem_da_base
 from apps.entregas.services.andamento import iniciar_rota, marcar_entregue, marcar_nao_entregue
 from apps.entregas.services.fila import fila_para_sair
 from apps.entregas.services.fluxo import (
-    RotaInvalida, cancelar_rota, editar_rota, enviar_rota, previa_da_rota, tirar_parada,
+    RotaInvalida, cancelar_rota, editar_rota, enviar_rota, previa_da_rota, reordenar_paradas, tirar_parada,
 )
 from apps.entregas.services.grupo import entregadores_do_grupo, loja_base, lojas_do_grupo, registros_do_entregador
 from apps.entregas.services.recomendacao import recomendar
@@ -142,6 +142,16 @@ class RotaView(_DaCasa):
         entregador = self.entregador(base, request.data['entregador']) if request.data.get('entregador') else None
         paradas = self.grupos(base, request.data['paradas']) if 'paradas' in request.data else None
         editar_rota(rota, entregador=entregador, paradas=paradas)
+        return Response(self.rota_dict(base, pk))
+
+
+class OrdemDaRotaView(_DaCasa):
+    """POST {paradas: [ids do que falta, na ordem nova]} — vale para rota enviada ou na rua."""
+
+    @_acao
+    def post(self, request, store_slug, pk):
+        base = self.base(request, store_slug)
+        reordenar_paradas(self.rota(base, pk), request.data.get('paradas') or [])
         return Response(self.rota_dict(base, pk))
 
 
