@@ -20,6 +20,7 @@ from .api.views.cartoes_views import CartoesDoClienteView, CartaoDoClienteView
 from .api.views.comanda_views import ComandaImprimirTesteView, ComandaImprimirView, ComandaLayoutView, ComandaPreviaView
 from .api.views.informativos_views import InformativosView, InformativoView, InformativoImagemView
 from .api.views.exibicao_views import ExibicaoDoCardapioView
+from .api.views.roleta_views import RoletaGirarView, RoletaVistaView
 from .api.views import (
     StoreViewSet, StoreIntegrationViewSet, StoreWebhookViewSet,
     StoreCategoryViewSet, StoreProductViewSet, StoreProductVariantViewSet,
@@ -339,6 +340,9 @@ store_frontend_patterns = [
     path('cart/clear/', StoreCartViewSet.as_view({'delete': 'clear_cart'}), name='store-cart-clear'),
     path('checkout/', StoreCheckoutView.as_view(), name='store-checkout'),
     path('delivery-fee/', StoreDeliveryFeeView.as_view(), name='store-delivery-fee'),
+    # Roleta de descontos (11/12)
+    path('roleta/girar/', RoletaGirarView.as_view(), name='store-roleta-girar'),
+    path('roleta/vista/', RoletaVistaView.as_view(), name='store-roleta-vista'),
     path('shared-location/', StoreSharedLocationView.as_view(), name='store-shared-location'),
     path('subscribe/', StoreSubscribeView.as_view(), name='store-subscribe'),
     path('subscription/', StoreSubscriptionDetailView.as_view(), name='store-subscription-detail'),

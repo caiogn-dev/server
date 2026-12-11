@@ -153,11 +153,15 @@ def _validar(dados: dict, atual: dict) -> dict:
 def _gravar(store, cfg: dict) -> dict:
     from apps.stores.models import Store
     # Relê a metadata: o painel salva outras chaves (frete, agenda) em paralelo.
-    fresca = Store.objects.only('id', 'metadata').get(pk=store.pk)
+    fresca = Store.objects.only('id', 'slug', 'metadata').get(pk=store.pk)
     metadata = dict(fresca.metadata or {})
     metadata['roleta'] = cfg
     Store.objects.filter(pk=store.pk).update(metadata=metadata)
     store.metadata = metadata
+    # `.update()` não dispara o post_save que limpa o cache da vitrine
+    # (get_active_store, 60 s): sem isto a roleta desligada seguia aparecendo.
+    from django.core.cache import cache
+    cache.delete(f'store:slug:{fresca.slug}')
     return config_da_roleta(store)
 
 

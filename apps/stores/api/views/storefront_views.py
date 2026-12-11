@@ -678,6 +678,7 @@ class StoreAppConfigView(APIView):
         from apps.stores.services.exibicao_do_cardapio import ler as exibicao_do_cardapio
         from apps.stores.services.prazo_de_entrega import para_vitrine as prazo_para_vitrine
         from apps.stores.services import ocasiao as ocasiao_service
+        from apps.stores.api.views.roleta_views import roleta_da_vitrine
         pergunta_ocasiao = ocasiao_service.pergunta_ligada(store)
         return Response({
             # Como o produto aparece (limite da descrição, foto, estoque...).
@@ -691,6 +692,8 @@ class StoreAppConfigView(APIView):
             'loyalty_program': _loyalty_program_payload(store),
             'cashback_program': _cashback_program_payload(store),
             'featured_coupon': _featured_coupon_payload(store),
+            # Roleta de descontos (11/12): sem pesos — quem sorteia é o servidor.
+            'roleta': roleta_da_vitrine(store),
             'payment': payment_config,
             # Pergunta "qual a ocasião?" no checkout (loja de encomenda).
             'ocasiao': {
