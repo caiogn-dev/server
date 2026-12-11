@@ -13,6 +13,8 @@ class StoreCoupon(models.Model):
     class DiscountType(models.TextChoices):
         PERCENTAGE = 'percentage', 'Percentage'
         FIXED = 'fixed', 'Fixed Amount'
+        # Zera o frete no checkout; não desconta nada do subtotal (roleta, 11/12).
+        FREE_DELIVERY = 'free_delivery', 'Frete grátis'
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     store = models.ForeignKey(
@@ -54,6 +56,31 @@ class StoreCoupon(models.Model):
 
     def __str__(self):
         return f"{self.store.name} - {self.code}"
+
+    @property
+    def telefone_do_cupom(self) -> str:
+        """Telefone dono do cupom (prêmio da roleta). Vazio = vale para qualquer um."""
+        return str((self.metadata or {}).get('telefone') or '')
+
+    def _recusa_por_telefone(self, customer_phone):
+        """Cupom preso a um número recusa qualquer outro — e a falta de número.
+
+        Sem isso o prêmio da roleta, que é "só dele", vaza no grupo da família.
+        """
+        dono = self.telefone_do_cupom
+        if not dono:
+            return None
+        from apps.core.utils import normalize_phone_number, phone_variants
+        recusa = f'Este cupom é do número final {"".join(filter(str.isdigit, dono))[-4:]}'
+        if not customer_phone:
+            return recusa
+        informado = set(phone_variants(customer_phone))
+        normalizado = normalize_phone_number(customer_phone)
+        if normalizado:
+            informado.add(normalizado)
+        if informado & set(phone_variants(dono)):
+            return None
+        return recusa
 
     def _identity_filter(self, user=None, customer_phone=None):
         """Filtro de pedidos do mesmo cliente (logado OU guest por telefone).
@@ -116,6 +143,9 @@ class StoreCoupon(models.Model):
             return False, "Limite de uso atingido"
         if subtotal and subtotal < self.min_purchase:
             return False, f"Valor mínimo de R$ {self.min_purchase:.2f}"
+        recusa = self._recusa_por_telefone(customer_phone)
+        if recusa:
+            return False, recusa
 
         # Pedido "de verdade": pago, ou já andou no funil — pending
         # abandonado, cancelado e FALHO não contam contra o cliente.
@@ -166,6 +196,8 @@ class StoreCoupon(models.Model):
 
     def calculate_discount(self, subtotal, items=None):
         """Calculate discount amount for a given subtotal."""
+        if self.discount_type == self.DiscountType.FREE_DELIVERY:
+            return Decimal('0.00')
         valid, _ = self.is_valid(subtotal)
         if not valid:
             return Decimal('0.00')
