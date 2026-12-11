@@ -14,6 +14,7 @@ cobrar, quanto e como (maquininha, dinheiro e troco). Endereço e cobrança
 usam as mesmas regras do papel (print_service / comanda_linhas) — o motoboy
 não pode ler uma coisa no WhatsApp e outra na comanda.
 """
+import re
 from decimal import Decimal
 from urllib.parse import quote, urlencode
 
@@ -46,12 +47,41 @@ def _endereco(order: StoreOrder) -> tuple[str, str]:
 def _mapa(order: StoreOrder, endereco: str) -> str:
     lat, lng = order.delivery_lat, order.delivery_lng
     if lat is not None and lng is not None:
-        alvo = f'{Decimal(lat).normalize()},{Decimal(lng).normalize()}'
-    elif endereco:
-        alvo = endereco
-    else:
-        return ''
-    return 'https://www.google.com/maps/search/?' + urlencode({'api': 1, 'query': alvo}, quote_via=quote)
+        return f'https://maps.google.com/?q={Decimal(lat).normalize()},{Decimal(lng).normalize()}'
+    if endereco:
+        return 'https://maps.google.com/?' + urlencode({'q': endereco}, quote_via=quote)
+    return ''
+
+
+# 11/12: o iFood e a 99 escrevem na observação do pedido o que é da comanda
+# (pagamento, cupom, CPF da nota) e o código de coleta (é para o motoboy DELES).
+# O entregador da casa só precisa de ligar para o cliente e do código de entrega.
+_DA_COMANDA = re.compile(
+    r'\(pago online\)|^Cupom R\$|^CPF/CNPJ na nota|^Código de coleta|^Este pedido foi gerado automaticamente',
+    re.IGNORECASE,
+)
+_DO_APP = re.compile(r'^(Ligar para|Código de entrega)', re.IGNORECASE)
+
+
+def _observacao(notas: str) -> list[str]:
+    """As linhas da observação que servem na rua: telefone do app, código de entrega e o texto do cliente."""
+    partes = [p.strip() for p in (notas or '').split(' | ') if p.strip()]
+    do_app = [p for p in partes if _DO_APP.search(p)]
+    do_cliente = [p for p in partes if not _DO_APP.search(p) and not _DA_COMANDA.search(p)]
+    return do_app + ([f"Ref: {' · '.join(do_cliente)}"] if do_cliente else [])
+
+
+def cabecalho_da_sacola(order: StoreOrder) -> str:
+    """Qual sacola é: a marca e, no iFood/99, o número que está na comanda e no app (spec §6.8)."""
+    # Import aqui: `apps.entregas.services.marca` importa o print_service deste app.
+    from apps.entregas.services.marca import marca_do_pedido
+    marca = marca_do_pedido(order)
+    canal = _CANAL_NO_TEXTO.get(marca['canal'])
+    numero = f"{canal} #{marca['numero_no_canal']}" if canal else f'Pedido {order.order_number}'
+    return f"*{marca['nome']} · {numero}*"
+
+
+_CANAL_NO_TEXTO = {'ifood': 'iFood', '99food': '99'}
 
 
 def _cobranca(order: StoreOrder) -> list[str]:
@@ -73,16 +103,26 @@ def _cobranca(order: StoreOrder) -> list[str]:
 
 
 def texto_para_entregador(order: StoreOrder) -> str:
+    """Uma sacola, sem linha em branco: quem é, onde é, como ligar, o mapa e se cobra.
+
+    O único preço que aparece é o que o entregador cobra na porta (11/12).
+    """
     cliente = ' - '.join(filter(None, [order.customer_name, format_phone_for_display(order.customer_phone or '')]))
     endereco, cep = _endereco(order)
-    blocos = [
-        f'*Pedido {order.order_number}*',
+    if cep.strip('0') == '':
+        cep = ''
+    cobranca = _cobranca(order)
+    marca = '✅ ' if order.payment_status == 'paid' or cobranca == ['Sem cobrança'] else '💵 '
+    linhas = [
+        cabecalho_da_sacola(order),
         cliente,
-        '\n'.join(filter(None, [endereco, cep, f'Ref: {order.delivery_notes}' if order.delivery_notes else ''])),
+        ' · '.join(filter(None, [endereco, cep])),
+        *_observacao(order.delivery_notes),
         _mapa(order, endereco),
-        '\n'.join(_cobranca(order)),
+        marca + cobranca[0],
+        *cobranca[1:],
     ]
-    return '\n\n'.join(b for b in blocos if b)
+    return '\n'.join(linha for linha in linhas if linha)
 
 
 def whatsapp_do_entregador(order: StoreOrder, texto: str) -> str:

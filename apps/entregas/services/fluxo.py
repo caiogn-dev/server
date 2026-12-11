@@ -386,24 +386,13 @@ def previa_da_rota(base: Store, paradas: list[list[StoreOrder]], *, agora: datet
     }
 
 
-_CANAL_NO_TEXTO = {'ifood': 'iFood', '99food': '99'}
-
-
-def _cabecalho_da_marca(pedido) -> str:
-    """Qual sacola é: a marca e, no iFood/99, o número que está na comanda e no app (spec §6.8)."""
-    marca = marca_do_pedido(pedido)
-    canal = _CANAL_NO_TEXTO.get(marca['canal'])
-    return f"*{marca['nome']} · {canal} #{marca['numero_no_canal']}*" if canal else f"*{marca['nome']}*"
-
-
 def texto_da_rota(rota: Rota) -> str:
     # `.all()` + ordenação aqui: aproveita o prefetch do painel (sem consulta por rota).
     paradas = sorted(rota.paradas.all(), key=lambda p: p.ordem)
     n = len(paradas)
     blocos = [f'Rota {rota.numero} · {n} entrega' + ('' if n == 1 else 's')]
     for parada in paradas:
-        textos = [f'{_cabecalho_da_marca(p)}\n{texto_para_entregador(p)}'
-                  for p in sorted(parada.pedidos.all(), key=lambda p: p.created_at)]
+        textos = [texto_para_entregador(p) for p in sorted(parada.pedidos.all(), key=lambda p: p.created_at)]
         blocos.append(f'{parada.ordem}. ' + '\n\n'.join(textos))
     return '\n\n'.join(blocos)
 
