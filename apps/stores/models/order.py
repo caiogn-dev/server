@@ -697,6 +697,8 @@ class StoreOrder(BaseModel):
                 customer_name=self.customer_name or 'Cliente',
                 order_number=self.order_number,
             )
+            from apps.automation.textos_de_aviso import com_link_para_acompanhar
+            message_text = com_link_para_acompanhar(message_text, self, new_status)
             if new_status == self.OrderStatus.PAID:
                 message_text += build_loyalty_status_line(
                     self.store, self.customer if self.customer_id else None)

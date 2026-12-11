@@ -87,6 +87,29 @@ def _endereco(endereco) -> str:
     return ' - '.join(str(p) for p in partes if p)
 
 
+def _link_do_pedido(pedido) -> str:
+    """Página do pedido no cardápio — onde o cliente vê o entregador (11/12)."""
+    token = getattr(pedido, 'access_token', '') or ''
+    if not token or not pedido.store_id:
+        return ''
+    from apps.stores.services.links_da_vitrine import link_da_vitrine
+    return link_da_vitrine(pedido.store, f'orders/{token}')
+
+
+def com_link_para_acompanhar(texto: str, pedido, status: str) -> str:
+    """No "saiu para entrega", o link da página do pedido vai junto.
+
+    É por ela que o cliente vê "Saiu com Felipe · 2 entregas antes da sua" e
+    o mapa. Se o dono já pôs `{link_do_pedido}` no texto, não repete.
+    """
+    if status != 'out_for_delivery' or pedido.delivery_method in ('pickup', 'digital'):
+        return texto
+    link = _link_do_pedido(pedido)
+    if not link or link in (texto or ''):
+        return texto
+    return f'{texto}\n\nAcompanhe a entrega: {link}'
+
+
 def variaveis_do_pedido(pedido) -> dict:
     """Variáveis que os avisos de status entendem, com o dado do pedido."""
     eh_retirada = pedido.delivery_method in ('pickup', 'digital')
@@ -106,4 +129,5 @@ def variaveis_do_pedido(pedido) -> dict:
         'endereco': '' if eh_retirada else _endereco(pedido.delivery_address),
         'entregue_ou_retirado': 'retirado' if eh_retirada else 'entregue',
         'proximo_passo': 'Pode vir buscar! 😊' if eh_retirada else 'Já vai sair para entrega.',
+        'link_do_pedido': _link_do_pedido(pedido),
     }

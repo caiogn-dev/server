@@ -551,11 +551,15 @@ def notify_order_status_change(self, order_id: str, new_status: str):
                 # antes de "está a caminho" (CE-2608129257, 12/ago). As variáveis
                 # (nome, tempo, endereço, retirada/entrega) moram em
                 # `textos_de_aviso`; linha sem dado some em vez de sair com buraco.
-                from apps.automation.textos_de_aviso import renderizar_aviso, variaveis_do_pedido
+                from apps.automation.textos_de_aviso import (
+                    com_link_para_acompanhar, renderizar_aviso, variaveis_do_pedido,
+                )
                 from apps.automation.variaveis import variaveis_da_loja
                 variaveis = {**variaveis_da_loja(profile), **variaveis_do_pedido(order)}
                 variaveis['order_status'] = status_display
                 message = renderizar_aviso(template.message_text, variaveis)
+                # Saiu para entrega: link da página onde o cliente vê o entregador.
+                message = com_link_para_acompanhar(message, order, new_status)
 
                 account = _get_account_for_profile(profile)
 
