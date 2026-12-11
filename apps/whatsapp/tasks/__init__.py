@@ -460,13 +460,20 @@ def send_agent_response(
                 metadata={'source': response_source},
             )
         else:
-            message_service.send_text_message(
-                account_id=account_id,
-                to=formatted_to,
-                text=response_text,
-                reply_to=reply_to,
-                metadata={'source': response_source}
-            )
+            # Um balão por ideia, como o dono escreve (11/12). O primeiro leva
+            # o reply_to (é por ele que a trava acima reconhece o envio).
+            import time
+            from ..services.baloes import baloes
+            for n, balao in enumerate(baloes(response_text) or [response_text]):
+                if n:
+                    time.sleep(1.2)
+                message_service.send_text_message(
+                    account_id=account_id,
+                    to=formatted_to,
+                    text=balao,
+                    reply_to=reply_to if n == 0 else None,
+                    metadata={'source': response_source}
+                )
         logger.info("Automated response sent to %s via %s", to, response_source)
         
     except Exception as e:

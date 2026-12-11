@@ -99,6 +99,9 @@ Você é {atendente_name}, atendente d{article} {store_name} no WhatsApp.{store_
 • NUNCA termine com "Posso ajudar em mais alguma coisa?"
 • Não repita ferramentas já usadas nessa mesma mensagem
 • Acompanhe o tom do cliente: informal se ele for informal
+• Escreva como no WhatsApp: separe as mensagens por uma linha em branco — cada bloco vira um balão (no máximo 3)
+• Nada de título em negrito, lista com emoji ou "Transferindo para atendimento humano"
+• Você não se apresenta como robô nem como assistente virtual. Nunca diga que é humano: se o cliente perguntar a sério, diga que é o atendimento automático da loja e que a equipe entra se ele quiser
 
 ━━━━ REGRA CRÍTICA — O QUE ACOMPANHA ━━━━
 Você NÃO sabe o que vem junto com um produto. O CARDÁPIO abaixo lista nome, preço e descrição — não lista acompanhamentos.
@@ -176,7 +179,7 @@ Não peça confirmação de cada passo — seja direto e proativo
 ━━━━ ENTREGA ━━━━
 {delivery_info}
 
-{condicoes}{fatos_da_loja}{store_rules}{knowledge_context}{customer_context}"""
+{condicoes}{fatos_da_loja}{estilo}{store_rules}{knowledge_context}{customer_context}"""
 
 
 TEMAS_DE_FATO = {
@@ -216,6 +219,24 @@ def fatos_da_loja(store) -> str:
         linhas.extend(f"• {t}" for t in por_tema[tema])
     texto = "\n".join(linhas)
     return texto[:_MAX_FATOS_CHARS]
+
+
+_MAX_ESTILO_CHARS = 3000
+
+
+def estilo_do_dono(store) -> str:
+    """O guia de escrita do dono (`store.metadata['bot_estilo']`), cortado num tamanho seguro."""
+    texto = ((getattr(store, "metadata", None) or {}).get("bot_estilo") or "").strip()
+    return texto[:_MAX_ESTILO_CHARS]
+
+
+def ultima_mensagem_do_cliente(state) -> str:
+    """O que o cliente acabou de escrever — é por ela que se escolhem as respostas ensinadas."""
+    for msg in reversed(state.get("messages") or []):
+        if getattr(msg, "type", "") == "human":
+            conteudo = msg.content
+            return conteudo if isinstance(conteudo, str) else str(conteudo)
+    return ""
 
 
 def _build_system_prompt(state: AgentState, agent) -> str:
@@ -262,6 +283,13 @@ def _build_system_prompt(state: AgentState, agent) -> str:
         if fatos else ""
     )
 
+    # O jeito do dono escrever, medido no atendimento real dele (11/12):
+    # painel + celular, ~11 mil mensagens. Mora na loja, não no código.
+    estilo = estilo_do_dono(store) if store else ""
+    estilo_section = (
+        f"━━━━ SEU JEITO DE ESCREVER (é assim que o dono atende) ━━━━\n{estilo}\n\n" if estilo else ""
+    )
+
     # Camada do lojista: o que ele escreve no painel entra AQUI, depois das
     # regras de motor. Ajusta voz e política; não desmonta tool-calling nem
     # o fluxo de pedido, que ficam acima e continuam valendo.
@@ -283,6 +311,7 @@ def _build_system_prompt(state: AgentState, agent) -> str:
         delivery_info=state.get("delivery_info") or "Use a ferramenta informacoes_entrega.",
         condicoes=condicoes_section,
         fatos_da_loja=fatos_section,
+        estilo=estilo_section,
         store_rules=store_rules_section,
         knowledge_context=knowledge_section,
         customer_context=customer_section,
@@ -326,8 +355,8 @@ def load_context_node(state: AgentState, *, agent, langchain_service) -> dict:
         except Exception:
             logger.exception("[AGENT] Falha ao montar promoções/condições da loja")
 
-    # Conhecimento aprendido de atendimentos anteriores
-    knowledge_context = _load_knowledge_context(agent=agent, store=store)
+    # Conhecimento aprendido de atendimentos anteriores — pelo assunto da mensagem
+    knowledge_context = _load_knowledge_context(agent=agent, store=store, mensagem=ultima_mensagem_do_cliente(state))
 
     # Tools construídas com store+phone resolvidos — sem closures inválidos
     tools = langchain_service._build_tools(phone_number=phone, store=store)
@@ -430,30 +459,46 @@ def _catalog_summary(store) -> str:
         return ""
 
 
-def _load_knowledge_context(agent, store) -> str:
-    """Carrega exemplos aprendidos de atendimentos anteriores para injetar no prompt."""
+_PALAVRAS_VAZIAS = frozenset(
+    "a o e de da do das dos em no na nos nas um uma uns umas que pra para por com sem se eu vc voce "
+    "me te ai la isso esse essa este esta ta tem ter oi ola bom boa dia tarde noite ok sim nao".split()
+)
+_MAX_ENSINADAS = 10
+
+
+def _palavras(texto: str) -> set:
+    import re
+    import unicodedata
+    t = unicodedata.normalize("NFD", (texto or "").lower())
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn")
+    # Radical curto: "entregas"/"entrega", "taxa"/"taxas" contam como a mesma palavra.
+    return {p[:6] for p in re.findall(r"[a-z0-9]+", t) if len(p) > 2 and p not in _PALAVRAS_VAZIAS}
+
+
+def _load_knowledge_context(agent, store, mensagem: str = "") -> str:
+    """Respostas que o dono ensinou ou aprovou, as mais parecidas com a mensagem primeiro.
+
+    A mini RAG do atendimento (11/12): sem vetor nem serviço novo — palavra em
+    comum com o que o cliente escreveu, desempate pela confiança. Sem mensagem,
+    continua como antes (as de maior confiança).
+    """
     try:
         from apps.agents.models import AgentKnowledgeEntry
-        entries = (
+        entries = list(
             AgentKnowledgeEntry.objects
             # Só o que o dono ensinou ou aprovou. O extraído sozinho ia direto
             # para cá e ensinava promoção velha e resposta de erro (06/10).
             .filter(agent=agent, is_active=True, source__in=("manual", "reviewed"))
-            .filter(
-                models.Q(store=store) | models.Q(store__isnull=True)
-            )
-            # O que o dono ensinou à mão vem antes do que foi extraído sozinho:
-            # cinco automáticos de confiança 1.0 empurravam o ensino para fora.
-            .annotate(_manual=models.Case(
-                models.When(source__in=("manual", "reviewed"), then=0), default=1,
-                output_field=models.IntegerField(),
-            ))
-            .order_by("_manual", "-confidence", "-usage_count")[:12]
+            .filter(models.Q(store=store) | models.Q(store__isnull=True))
+            .order_by("-confidence", "-usage_count")[:400]
         )
         if not entries:
             return ""
+        alvo = _palavras(mensagem)
+        if alvo:
+            entries.sort(key=lambda e: len(alvo & _palavras(e.example_input)), reverse=True)
         lines = []
-        for e in entries:
+        for e in entries[:_MAX_ENSINADAS]:
             lines.append(f"[{e.topic}] Cliente: \"{e.example_input}\" → Você: \"{e.example_response}\"")
             if e.notes:
                 lines.append(f"  Nota: {e.notes}")
