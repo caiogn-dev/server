@@ -32,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 BASE = 'https://openapi.99food.com/v1'
 CHAVE_DA_LOJA = 'app_shop_id_99'
+# Rede (12/12): marcas da mesma cozinha vinculadas na 99 com `app_shop_id`
+# próprio caem nesta loja — mesmo esquema da rede do iFood. Cada marca tem o
+# seu auth_token, então o pedido guarda de qual marca veio.
+CHAVE_DA_REDE = 'rede_99'
 PROVEDOR = '99food'
 TOKEN_VENCIDO = 10102
 TIMEOUT = 8
@@ -60,13 +64,26 @@ def app_shop_id(store) -> str:
     return str(metadata.get(CHAVE_DA_LOJA) or store.slug)
 
 
+def _rede(store) -> list[str]:
+    metadata = store.metadata if isinstance(store.metadata, dict) else {}
+    rede = metadata.get(CHAVE_DA_REDE) or []
+    return [str(c).strip() for c in rede if str(c or '').strip()] if isinstance(rede, list) else []
+
+
+def codigos_da_loja(store) -> list[str]:
+    """`app_shop_id` da própria loja seguido das marcas da rede."""
+    principal = app_shop_id(store)
+    return [principal] + [c for c in _rede(store) if c != principal]
+
+
 def loja_do_aviso(codigo):
     from apps.stores.models import Store
     codigo = str(codigo or '').strip()
     if not codigo:
         return None
     loja = Store.objects.filter(**{f'metadata__{CHAVE_DA_LOJA}': codigo}).first()
-    return loja or Store.objects.filter(slug=codigo).first()
+    loja = loja or Store.objects.filter(slug=codigo).first()
+    return loja or Store.objects.filter(**{f'metadata__{CHAVE_DA_REDE}__contains': [codigo]}).first()
 
 
 # ── API ───────────────────────────────────────────────────────────────────
@@ -89,18 +106,20 @@ def _ler(resposta) -> dict:
     return corpo
 
 
-def _chave_do_token(store) -> str:
-    return f'99food:token:{store.pk}'
+def _chave_do_token(codigo: str) -> str:
+    return f'99food:token:{codigo}'
 
 
-def token_da_loja(store, renovar: bool = False) -> str:
-    chave = _chave_do_token(store)
+def token_da_loja(store, renovar: bool = False, codigo: str | None = None) -> str:
+    """Token do `app_shop_id` (`codigo`); sem código, o da própria loja."""
+    codigo = str(codigo or '').strip() or app_shop_id(store)
+    chave = _chave_do_token(codigo)
     if not renovar:
         guardado = cache.get(chave)
         if guardado:
             return guardado
     app_id, segredo = _credenciais()
-    params = {'app_id': app_id, 'app_secret': segredo, 'app_shop_id': app_shop_id(store)}
+    params = {'app_id': app_id, 'app_secret': segredo, 'app_shop_id': codigo}
     if renovar:
         _ler(requests.get(f'{BASE}/auth/authtoken/refresh', params=params, timeout=TIMEOUT))
     corpo = _ler(requests.get(f'{BASE}/auth/authtoken/get', params=params, timeout=TIMEOUT))
@@ -117,11 +136,11 @@ def token_da_loja(store, renovar: bool = False) -> str:
     return token
 
 
-def _acao(store, acao: str, order_id, **extra):
+def _acao(store, acao: str, order_id, codigo: str | None = None, **extra):
     url = f'{BASE}/order/order/{acao}'
     for tentativa in (0, 1):
         corpo = _ler(requests.post(
-            url, json={'auth_token': token_da_loja(store, renovar=bool(tentativa)),
+            url, json={'auth_token': token_da_loja(store, renovar=bool(tentativa), codigo=codigo),
                        'order_id': int(order_id), **extra},
             timeout=TIMEOUT,
         ))
@@ -309,14 +328,22 @@ def desconto_da_plataforma(financeiro: dict) -> Decimal:
     return Decimal(financeiro.get('desconto_total') or '0')
 
 
-def receber_pedido_novo(store, dados: dict):
-    """Cria o pedido a partir do `orderNew`. Aviso repetido devolve o mesmo pedido."""
+def receber_pedido_novo(store, dados: dict, codigo: str = ''):
+    """Cria o pedido a partir do `orderNew`. Aviso repetido devolve o mesmo pedido.
+
+    `codigo` = `app_shop_id` do aviso. Quando é uma marca da rede, o pedido
+    leva o nome dela (`order_info.shop.shop_name`) e o código para as ações
+    voltarem com o token certo."""
     from apps.stores.models import StoreOrder, StoreOrderItem
 
     info = dados.get('order_info') if isinstance(dados.get('order_info'), dict) else dados
     order_id = info.get('order_id') or dados.get('order_id')
     if not order_id:
         raise ErroDa99('orderNew sem order_id.')
+    loja_99 = info.get('shop') if isinstance(info.get('shop'), dict) else {}
+    codigo = str(codigo or loja_99.get('app_shop_id') or '').strip() or app_shop_id(store)
+    da_rede = codigo not in (app_shop_id(store), store.slug)
+    marca = str(loja_99.get('shop_name') or '').strip()[:120] if da_rede else ''
 
     with transaction.atomic():
         existente = pedido_da_99(store, order_id)
@@ -387,6 +414,8 @@ def receber_pedido_novo(store, dados: dict):
                 'suppress_notifications': True,
                 PROVEDOR: {
                     'order_id': str(order_id),
+                    'app_shop_id': codigo,
+                    'marca': marca,
                     'numero': numero,
                     'delivery_type': int(info.get('delivery_type') or 0),
                     'pay_channel': info.get('pay_channel'),
@@ -418,7 +447,8 @@ def receber_pedido_novo(store, dados: dict):
         pk = pedido.pk
         transaction.on_commit(lambda: imprimir_depois(pk))
         transaction.on_commit(lambda: confirmar_depois(pk))
-    logger.info('99food: pedido %s (99 #%s) entrou na loja %s', pedido.order_number, order_id, store.slug)
+    logger.info('99food: pedido %s (99 #%s) entrou na loja %s%s', pedido.order_number, order_id, store.slug,
+                f' pela marca {marca} ({codigo})' if marca else '')
     return pedido, True
 
 
@@ -432,9 +462,9 @@ def _registrar(pedido, **campos):
 
 
 def _executar(pedido, acao: str, **extra):
-    order_id = dados_99(pedido).get('order_id')
+    dados = dados_99(pedido)
     try:
-        resultado = _acao(pedido.store, acao, order_id, **extra)
+        resultado = _acao(pedido.store, acao, dados.get('order_id'), codigo=dados.get('app_shop_id'), **extra)
     except (ErroDa99, RequestException) as exc:
         _registrar(pedido, ultimo_erro=f'{acao}: {exc}'[:500], ultimo_erro_em=timezone.now().isoformat())
         logger.warning('99food: %s do pedido %s falhou: %s', acao, pedido.order_number, exc)

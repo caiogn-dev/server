@@ -28,8 +28,9 @@ def marca_do_pedido(pedido) -> dict:
 
     loja = pedido.store
     metadata = pedido.metadata if isinstance(pedido.metadata, dict) else {}
-    ifood = metadata.get('ifood') if isinstance(metadata.get('ifood'), dict) else {}
-    submarca = str(ifood.get('marca') or '').strip() if pedido.source == 'ifood' else ''
+    # Marca da rede do app (iFood ou 99): mesma cozinha, outro restaurante no app.
+    canal = metadata.get(pedido.source) if pedido.source in _CANAIS else None
+    submarca = str(canal.get('marca') or '').strip() if isinstance(canal, dict) else ''
 
     if submarca:
         config = ((loja.metadata or {}).get('marcas_do_ifood') or {}).get(submarca) or {}

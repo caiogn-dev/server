@@ -35,7 +35,7 @@ class NinetyNineFoodHandler(BaseHandler):
             return {'ok': True, 'type': tipo, 'processado': False, 'motivo': 'loja desconhecida'}
 
         if tipo == 'orderNew' and isinstance(dados, dict):
-            pedido, criado = pedidos_da_99.receber_pedido_novo(loja, dados)
+            pedido, criado = pedidos_da_99.receber_pedido_novo(loja, dados, codigo=codigo)
             return {'ok': True, 'type': tipo, 'processado': True,
                     'order_number': pedido.order_number, 'criado': criado}
 
