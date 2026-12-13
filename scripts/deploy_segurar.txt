@@ -1,0 +1,3 @@
+# Commits que o scripts/deploy_server2.sh NÃO sobe (nem os arquivos que eles tocaram).
+# Um por linha: hash + motivo. Apague a linha quando puder subir.
+946318d2 bot escreve no jeito do dono — outra sessão continua mexendo (43 arquivos sem commit em 12/12)
