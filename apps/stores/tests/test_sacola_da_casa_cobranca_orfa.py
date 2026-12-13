@@ -103,3 +103,41 @@ class TestConferencia:
                 patch('mercadopago.SDK', return_value=sdk):
             assert tasks.conferir_cobranca_da_casa(str(casa['agriao'].id), 'abc123') == 'ok'
         sdk.refund.return_value.create.assert_not_called()
+
+
+class TestAvisoNoPainel:
+    """12/12: o estorno acontecia calado — só no log do servidor. O dono pediu
+    para ficar sabendo: o dinheiro voltou para a cliente, mas ela pagou, não
+    recebeu nada e talvez esteja esperando a comida."""
+
+    def _conferir(self, casa, resultados, **extra):
+        sdk = _sdk(resultados)
+        with patch.object(CheckoutService, 'get_payment_credentials', return_value={'access_token': 'x'}), \
+                patch('mercadopago.SDK', return_value=sdk):
+            return tasks.conferir_cobranca_da_casa(str(casa['agriao'].id), 'abc123'), sdk
+
+    def test_estorno_avisa_o_dono_no_painel_com_valor_e_contato(self, casa, dono):
+        from apps.notifications.models import Notification
+        r, _ = self._conferir(casa, [{'id': 11, 'status': 'approved', 'transaction_amount': 84.9,
+                                      'payer': {'email': 'cliente@exemplo.com'}}])
+        assert r == 'estornado'
+        aviso = Notification.objects.get(user=dono)
+        assert aviso.notification_type == Notification.NotificationType.PAYMENT
+        assert aviso.priority == Notification.Priority.HIGH
+        assert 'devolvid' in aviso.title.lower()
+        assert 'R$ 84,90' in aviso.message
+        assert 'cliente@exemplo.com' in aviso.message
+        assert aviso.data['casa_id'] == 'abc123'
+
+    def test_so_cancelar_pendente_nao_avisa(self, casa, dono):
+        from apps.notifications.models import Notification
+        r, _ = self._conferir(casa, [{'id': 12, 'status': 'in_process'}])
+        assert r == 'estornado'
+        assert not Notification.objects.exists()
+
+    def test_aviso_que_falha_nao_repete_nem_desfaz_o_estorno(self, casa, dono):
+        from apps.notifications.services import NotificationService
+        with patch.object(NotificationService, 'create_notification', side_effect=RuntimeError('ws fora')):
+            r, sdk = self._conferir(casa, [{'id': 11, 'status': 'approved', 'transaction_amount': 10}])
+        assert r == 'estornado'
+        sdk.refund.return_value.create.assert_called_once_with(11)

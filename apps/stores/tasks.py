@@ -2,6 +2,7 @@
 Celery tasks for the stores app.
 """
 import logging
+from decimal import Decimal
 
 import requests
 from celery import shared_task
@@ -961,6 +962,7 @@ def conferir_cobranca_da_casa(self, recebe_id, casa_id):
         if (busca or {}).get('status') != 200:
             raise RuntimeError(f'busca respondeu {(busca or {}).get("status")}')
         devolvidos = 0
+        estornados = []
         for pagamento in ((busca.get('response') or {}).get('results') or []):
             estado, pid = pagamento.get('status'), pagamento.get('id')
             if estado == 'approved':
@@ -972,8 +974,49 @@ def conferir_cobranca_da_casa(self, recebe_id, casa_id):
             if (resposta or {}).get('status') not in (200, 201):
                 raise RuntimeError(f'pagamento {pid}: {resposta}')
             devolvidos += 1
+            if estado == 'approved':
+                estornados.append(pagamento)
             logger.error('casa %s: cartão %s (%s) sem pedido salvo — devolvido', casa_id, pid, estado)
     except Exception as exc:
         logger.error('casa %s: conferência da cobrança falhou: %s', casa_id, exc)
         raise self.retry(exc=exc)
+    # Fora do try: um aviso que falha não pode virar retry (o estorno já saiu).
+    if estornados:
+        _avisar_estorno_da_casa(loja, casa_id, estornados)
     return 'estornado' if devolvidos else 'ok'
+
+
+def _avisar_estorno_da_casa(loja, casa_id, estornados):
+    """Avisa no painel (dono + equipe) que um cartão da sacola da casa foi devolvido.
+
+    Só o estorno de aprovado avisa: pendente cancelado não tirou dinheiro de ninguém.
+    O aviso leva valor e contato do pagador, para a loja chamar a cliente, que pagou,
+    não recebeu pedido e pode estar esperando a comida.
+    """
+    try:
+        from apps.notifications.models import Notification
+        from apps.notifications.services import NotificationService
+
+        total = sum(Decimal(str(p.get('transaction_amount') or 0)) for p in estornados)
+        valor = f'R$ {total:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+        contatos = sorted({(p.get('payer') or {}).get('email') or '' for p in estornados} - {''})
+        mensagem = f'{valor} da sacola da casa voltou para a cliente: o cartão passou e o pedido não foi salvo.'
+        if contatos:
+            mensagem += f' Contato: {", ".join(contatos)}.'
+        destinatarios = {loja.owner} if loja.owner_id else set()
+        destinatarios.update(loja.staff.all())
+        servico = NotificationService()
+        for usuario in destinatarios:
+            servico.create_notification(
+                title='Cartão devolvido',
+                message=mensagem,
+                notification_type=Notification.NotificationType.PAYMENT,
+                priority=Notification.Priority.HIGH,
+                user=usuario,
+                data={'casa_id': casa_id, 'store_id': str(loja.id),
+                      'pagamentos': [str(p.get('id')) for p in estornados]},
+                related_object_type='casa',
+                related_object_id=str(casa_id),
+            )
+    except Exception:
+        logger.exception('casa %s: estorno feito, mas o aviso no painel falhou', casa_id)
