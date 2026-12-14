@@ -17,6 +17,8 @@ from apps.automation.services import LLMOrchestratorService, ResponseSource
 from apps.whatsapp.models import WhatsAppAccount
 from apps.conversations.models import Conversation
 from apps.stores.permissions import lojas_com_permissao
+from apps.core.ensaio import ensaio
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -67,19 +69,37 @@ class UnifiedProcessView(APIView):
         }
     )
     def post(self, request):
-        """Processa mensagem usando o sistema unificado."""
+        """Responde como o robô responderia no WhatsApp, em ensaio (ver apps/core/ensaio.py).
+
+        Nada é mandado, cobrado ou gravado: a conversa de teste some no fim. Para a
+        conversa ter memória sem gravar nada, a tela manda as mensagens anteriores
+        em `historico`; elas são refeitas (sem modelo de linguagem) antes da nova.
+        """
         data = request.data
-        
         account_id = data.get('account_id')
-        message = data.get('message')
-        phone_number = data.get('phone_number')
-        
-        if not all([account_id, message, phone_number]):
+        message = (data.get('message') or '').strip()
+        botao = _botao(data.get('botao'))
+        historico = [_passo(m) for m in (data.get('historico') or [])]
+        historico = [p for p in historico if p[0]][-10:]
+
+        if not account_id and data.get('store_id'):
+            from apps.stores.models import Store
+            try:
+                loja = Store.objects.filter(
+                    id__in=lojas_com_permissao(request.user, 'whatsapp'), id=data['store_id'],
+                ).first()
+            except (ValueError, DjangoValidationError):
+                loja = None
+            account_id = getattr(loja, 'whatsapp_account_id', None)
+            if not account_id:
+                return Response({'error': 'Loja sem WhatsApp ligado'}, status=status.HTTP_404_NOT_FOUND)
+
+        if not account_id or not message:
             return Response(
-                {'error': 'account_id, message e phone_number são obrigatórios'},
+                {'error': 'account_id (ou store_id) e message são obrigatórios'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         try:
             account_qs = WhatsAppAccount.objects.filter(id=account_id, is_active=True)
             from django.db.models import Q as _Q
@@ -88,44 +108,80 @@ class UnifiedProcessView(APIView):
                 _Q(stores__id__in=lojas_com_permissao(request.user, 'whatsapp'))
             )
             account = account_qs.distinct().get()
-        except WhatsAppAccount.DoesNotExist:
+        except (WhatsAppAccount.DoesNotExist, ValueError, DjangoValidationError):
             return Response(
                 {'error': 'Conta WhatsApp não encontrada'},
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Busca ou cria conversa
-        conversation, _ = Conversation.objects.get_or_create(
-            account=account,
-            phone_number=phone_number,
-            defaults={
-                'contact_name': 'Cliente',
-                'status': Conversation.ConversationStatus.OPEN
-            }
-        )
-        
         try:
-            service = LLMOrchestratorService(
-                account=account,
-                conversation=conversation,
-                use_llm=data.get('use_llm', True),
-                debug=True
-            )
-            response = service.process_message(message)
-            
-            return Response({
-                'content': response.content,
-                'source': response.source.value,
-                'buttons': response.buttons,
-                'metadata': response.metadata,
-            })
-            
-        except Exception as e:
-            logger.error(f"[UnifiedAPI] Error processing message: {e}", exc_info=True)
+            with ensaio() as registro:
+                conversation = Conversation.objects.create(
+                    account=account,
+                    phone_number=TELEFONE_DO_ENSAIO,
+                    contact_name=(request.user.first_name or 'Cliente'),
+                    status=Conversation.ConversationStatus.OPEN,
+                )
+                for texto, toque in historico:
+                    conversation.refresh_from_db()
+                    LLMOrchestratorService(
+                        account=account, conversation=conversation, use_llm=False, debug=True,
+                    ).process_message(texto, interactive_reply=toque)
+                registro['enviados'].clear()  # só o que a mensagem nova mandaria
+                conversation.refresh_from_db()
+                response = LLMOrchestratorService(
+                    account=account, conversation=conversation,
+                    use_llm=bool(data.get('use_llm', True)), debug=True,
+                ).process_message(message, interactive_reply=botao)
+                enviados = [_texto_do_envio(e) for e in registro['enviados']]
+                if response is None:  # o robô fica calado (ex.: conversa já é da equipe)
+                    return Response({'content': '', 'source': 'silencio', 'buttons': [],
+                                     'interactive_type': None, 'enviados': enviados, 'metadata': {}})
+                interativo = response.interactive_data or {}
+                return Response({
+                    'content': response.content,
+                    'source': response.source.value,
+                    'buttons': interativo.get('buttons') or response.buttons or [],
+                    'interactive_type': response.interactive_type,
+                    'enviados': enviados,
+                    'metadata': response.metadata,
+                })
+        except Exception:
+            logger.exception('[UnifiedAPI] Error processing message (ensaio do painel)')
             return Response(
                 {'error': 'Erro ao processar mensagem.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+#: Número que não existe: se uma guarda do ensaio falhar, a Meta recusa o envio.
+TELEFONE_DO_ENSAIO = '5500000000000'
+
+
+def _botao(valor):
+    """Toque num botão chega ao robô como no WhatsApp: id + título."""
+    if isinstance(valor, dict) and valor.get('id'):
+        return {'type': 'button_reply', 'id': str(valor['id']), 'title': str(valor.get('title', ''))}
+    return None
+
+
+def _passo(item):
+    """(texto, toque) de um passo do histórico: texto solto ou {texto, botao}."""
+    if isinstance(item, dict):
+        return str(item.get('texto') or '').strip(), _botao(item.get('botao'))
+    return str(item or '').strip(), None
+
+
+def _texto_do_envio(corpo):
+    """Texto que o cliente veria numa mensagem segurada pelo ensaio."""
+    if not isinstance(corpo, dict):
+        return ''
+    if corpo.get('type') == 'text':
+        return (corpo.get('text') or {}).get('body', '')
+    if corpo.get('type') == 'interactive':
+        return ((corpo.get('interactive') or {}).get('body') or {}).get('text', '')
+    midia = corpo.get(corpo.get('type') or '') or {}
+    return midia.get('caption') or f"[{corpo.get('type', 'mensagem')}]"
 
 
 class UnifiedStatsView(APIView):
