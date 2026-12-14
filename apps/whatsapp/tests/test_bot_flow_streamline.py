@@ -80,7 +80,8 @@ class StartOrderStraightToCatalogTest(_Base):
             {'reply_id': 'order_help', 'reply_title': '❓ Preciso de Ajuda', 'original_message': ''}
         )
         self.conversation.refresh_from_db()
-        self.assertIn('atend', (result.response_text or '').lower())
+        self.assertEqual(self.conversation.mode, 'human')
+        self.assertIn('já te respondo', (result.response_text or '').lower())
 
     def test_create_order_intent_without_items_returns_catalog(self):
         handler = CreateOrderHandler(self.account, self.conversation, self.profile)
@@ -94,20 +95,23 @@ class MinimalShortcutsTest(_Base):
         handler = UnknownHandler(self.account, self.conversation, self.profile)
         result = handler.handle({'original_message': 'xablau qualquer coisa', 'entities': {}})
         self.assertEqual(result.interactive_type, 'buttons')
-        self.assertEqual(self._button_ids(result), ['view_menu', 'contact_support'])
+        # Sem botão de Atendente desde 11/12 (dono: "só cardápio").
+        self.assertEqual(self._button_ids(result), ['view_menu'])
 
     def test_affirmative_without_context_is_catalog_or_human_only(self):
         handler = AffirmativeHandler(self.account, self.conversation, self.profile)
         result = handler.handle({'original_message': 'sim', 'entities': {}})
         self.assertEqual(result.interactive_type, 'buttons')
-        self.assertEqual(self._button_ids(result), ['view_menu', 'contact_support'])
+        # Sem botão de Atendente desde 11/12 (dono: "só cardápio").
+        self.assertEqual(self._button_ids(result), ['view_menu'])
 
     def test_unhandled_reply_fallback_is_catalog_or_human_only(self):
         result = self._interactive().handle(
             {'reply_id': 'id_inexistente_xyz', 'reply_title': 'Algo', 'original_message': ''}
         )
         self.assertEqual(result.interactive_type, 'buttons')
-        self.assertEqual(self._button_ids(result), ['view_menu', 'contact_support'])
+        # Sem botão de Atendente desde 11/12 (dono: "só cardápio").
+        self.assertEqual(self._button_ids(result), ['view_menu'])
 
 
 class GreetingButtonsTest(_Base):
@@ -117,7 +121,7 @@ class GreetingButtonsTest(_Base):
         ids = self._button_ids(result)
         self.assertNotIn('start_order', ids, 'Saudação não deve ter "Fazer Pedido" (duplica Cardápio)')
         self.assertIn('view_menu', ids)
-        self.assertIn('contact_support', ids)
+        self.assertNotIn('contact_support', ids, 'saudação sem botão de Atendente (dono, 11/12)')
 
     def test_greeting_respects_custom_store_cta(self):
         self.profile.settings = {'bot_cta': {'id': 'montar_salada', 'title': '🥗 Montar Salada'}}

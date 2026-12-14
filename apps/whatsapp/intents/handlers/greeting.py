@@ -1,6 +1,8 @@
 import logging
 from typing import Any, Dict
 
+from apps.whatsapp.intents.jeito_do_dono import saudacao
+
 from .base import HandlerResult, IntentHandler
 
 logger = logging.getLogger(__name__)
@@ -53,9 +55,7 @@ class GreetingHandler(IntentHandler):
                     CustomerSession.SessionStatus.COMPLETED,
                 }
                 if session.status in active_with_context:
-                    customer_name = self.get_customer_name()
-                    first_name = customer_name.split()[0] if customer_name and customer_name != 'Cliente' else ''
-                    hi = f"Oi, {first_name}! 😊" if first_name else "Oi! 😊"
+                    hi = saudacao(self.get_customer_name())
 
                     if session.status in (
                         CustomerSession.SessionStatus.PAYMENT_PENDING,
@@ -65,8 +65,7 @@ class GreetingHandler(IntentHandler):
                     ):
                         if self._session_order_is_active(session):
                             return HandlerResult.text(
-                                f"{hi} Seu pedido está sendo processado. "
-                                "Pode acompanhar aqui ou falar com a gente se precisar de ajuda."
+                                f"{hi}\n\nSeu pedido já tá com a gente, qualquer coisa é só me chamar aqui 🫶"
                             )
                         # Pedido já entregue/cancelado (ou sessão concluída sem
                         # pedido ativo) — segue para boas-vindas normais.
@@ -76,11 +75,10 @@ class GreetingHandler(IntentHandler):
                         CustomerSession.SessionStatus.CHECKOUT,
                     ):
                         return HandlerResult.buttons(
-                            body=f"{hi} Você tem itens no carrinho. Quer continuar seu pedido?",
+                            body=f"{hi}\n\nVi que seu pedido ficou começado, vamos continuar? ☺️",
                             buttons=[
                                 {'id': 'continue_checkout', 'title': '✅ Continuar pedido'},
-                                {'id': 'view_menu', 'title': '📋 Ver Cardápio'},
-                                {'id': 'contact_support', 'title': '👤 Atendente'},
+                                {'id': 'view_menu', 'title': '📋 Cardápio'},
                             ],
                         )
         except Exception as exc:
@@ -93,7 +91,7 @@ class GreetingHandler(IntentHandler):
             or 'nossa loja'
         )
         customer_name = self.get_customer_name()
-        greeting = f"Olá, {customer_name}! 👋" if customer_name != 'Cliente' else "Olá! 👋"
+        greeting = saudacao(customer_name)
 
         # Verifica se tem pedido recente (últimos 7 dias) para oferecer repetição
         recent_order = None
@@ -119,28 +117,23 @@ class GreetingHandler(IntentHandler):
                 logger.warning('[GreetingHandler] Erro ao buscar pedido recente: %s', exc)
 
         if recent_order:
-            body = (
-                f"{greeting} Que bom te ver por aqui! 😊\n\n"
-                f"Quer repetir seu último pedido (*#{recent_order.order_number}*)?"
-            )
+            body = f"{greeting}\n\nQuer repetir o último pedido? ☺️" 
             logger.info('[GreetingHandler] Cliente retornante com pedido recente #%s', recent_order.order_number)
             return HandlerResult.buttons(
                 body=body,
                 buttons=[
-                    {'id': 'repeat_order', 'title': '🔁 Repetir Pedido'},
-                    {'id': 'view_menu', 'title': '📋 Ver Cardápio'},
-                    {'id': 'contact_support', 'title': '👤 Atendente'},
+                    {'id': 'repeat_order', 'title': '🔁 Repetir pedido'},
+                    {'id': 'view_menu', 'title': '📋 Cardápio'},
                 ],
             )
 
-        body = (
-            f"{greeting} Bem-vindo(a) à *{company_name}*! 🌿\n\n"
-            f"O que posso fazer por você?"
-        )
-        logger.info('[GreetingHandler] Saudação com botões diretos para %s', customer_name)
-        buttons = [{'id': 'view_menu', 'title': '📋 Ver Cardápio'}]
+        # No jeito do dono (11/12): "Oii Ana, boa tarde!" + "Qual seria o
+        # pedido?". Sem "Bem-vindo(a)", sem botão de Atendente — quem quer
+        # gente escreve, e o bot passa.
+        body = f"{greeting}\n\nQual seria o pedido hoje? ☺️"
+        logger.info('[GreetingHandler] Saudação no jeito do dono (%s)', company_name)
+        buttons = [{'id': 'view_menu', 'title': '📋 Cardápio'}]
         cta = self._order_cta_button()
         if cta:
             buttons.append(cta)
-        buttons.append({'id': 'contact_support', 'title': '👤 Atendente'})
         return HandlerResult.buttons(body=body, buttons=buttons)

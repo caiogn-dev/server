@@ -71,7 +71,7 @@ class AtendenteLargaOCheckoutTest(TestCase):
         resposta = self._texto('quero falar com um atendente')
 
         self.assertIn('deixei seu pedido de lado', resposta.content)
-        self.assertIn('o atendente monta com você', resposta.content)
+        self.assertIn('monto com você', resposta.content)
         self._checkout_limpo()
 
     def test_botao_atendente_larga_o_pedido(self):
@@ -105,4 +105,5 @@ class AtendenteLargaOCheckoutTest(TestCase):
         resposta = self._texto('quero falar com um atendente')
 
         self.assertNotIn('pedido de lado', resposta.content)
-        self.assertIn('atend', resposta.content.lower())
+        # No jeito do dono (11/12): "já te respondo", sem "Transferindo".
+        self.assertIn('já te respondo', resposta.content.lower())

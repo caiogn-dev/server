@@ -66,7 +66,7 @@ class TestLembreteDeSessao:
             _rodar(sessao)
 
         envio.assert_called_once()
-        assert envio.call_args.kwargs['body_text'].startswith('Oi, você!')
+        assert envio.call_args.kwargs['body_text'].startswith('Oii!')
 
     def test_nome_so_de_espacos_tambem(self, sessao):
         sessao.customer_name = '   '
@@ -82,7 +82,7 @@ class TestLembreteDeSessao:
         with patch(ENVIO, return_value=OK) as envio:
             _rodar(sessao)
 
-        assert envio.call_args.kwargs['body_text'].startswith('Oi, Priscila!')
+        assert envio.call_args.kwargs['body_text'].startswith('Oii Priscila!')
 
     def test_falha_antes_de_enviar_tenta_de_novo(self, sessao):
         with patch(ENVIO, side_effect=[RuntimeError('rede caiu'), OK]) as envio:

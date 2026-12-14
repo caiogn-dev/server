@@ -30,7 +30,7 @@ VARIAVEIS_CONHECIDAS = frozenset({
     # pagamento
     'order_number', 'amount', 'pix_code', 'time_remaining',
     # pedido (textos_de_aviso.variaveis_do_pedido)
-    'primeiro_nome', 'total', 'order_total', 'tempo', 'endereco',
+    'primeiro_nome', 'oi', 'total', 'order_total', 'tempo', 'endereco',
     'entregue_ou_retirado', 'proximo_passo', 'order_status',
     # oferecidas pelo painel antigo
     'tracking_code', 'delivery_estimate', 'delivery_address',
@@ -84,6 +84,9 @@ def com_apelidos_de_nome(valores: dict) -> dict:
         saida.setdefault('customer_name', completo)
         saida.setdefault('nome', completo)
         saida.setdefault('primeiro_nome', completo.split()[0])
+    # "Oii Ana" / "Oii" — o cumprimento do dono, nunca "Olá cliente" (11/12).
+    from apps.automation.textos_de_aviso import oi
+    saida.setdefault('oi', oi(completo))
     return saida
 
 

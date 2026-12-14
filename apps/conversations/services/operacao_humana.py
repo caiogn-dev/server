@@ -23,6 +23,8 @@ GENERICO = 'Synced from conversation mode switch'
 TEXTOS = {
     'reclamacao': 'Reclamação do pedido',
     'travou_no_pedido': 'Travou no pedido',
+    'cliente_bravo': 'Cliente muito bravo',
+    'perguntou_se_e_robo': 'Perguntou se é robô',
     'pediu_atendente': 'Cliente pediu atendente',
     'bot_nao_entendeu': 'O bot não entendeu o cliente',
     'eco_do_celular': 'Respondido pelo WhatsApp do celular',
@@ -51,6 +53,10 @@ def _codigo_pelo_texto(texto: str):
     t = normalizar(texto)
     if not t or t == normalizar(GENERICO):
         return None
+    if 'bravo' in t:
+        return 'cliente_bravo'
+    if 'robo' in t.split():
+        return 'perguntou_se_e_robo'
     if 'reclamac' in t:
         return 'reclamacao'
     if 'travou' in t:

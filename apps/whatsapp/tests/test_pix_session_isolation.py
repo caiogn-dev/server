@@ -314,4 +314,4 @@ class GreetingAfterDeliveredTest(_Base):
             order=order,
         )
         result = self._greet()
-        self.assertIn('sendo processado', (result.response_text or '').lower())
+        self.assertIn('seu pedido já tá com a gente', (result.response_text or '').lower())

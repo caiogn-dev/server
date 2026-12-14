@@ -80,7 +80,7 @@ class ReclamacaoTransfereTest(TestCase):
         resposta = self._texto(RECLAMACOES[0])
 
         self.assertNotIn('Como posso te ajudar', resposta.content)
-        self.assertIn('atendente', resposta.content.lower())
+        self.assertIn('peço perdão', resposta.content.lower())
         self.conversation.refresh_from_db()
         self.assertEqual(self.conversation.mode, Conversation.ConversationMode.HUMAN)
         self.assertIn('Reclamação', ConversationHandover.objects.get(conversation=self.conversation).transfer_reason)

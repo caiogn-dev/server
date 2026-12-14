@@ -512,6 +512,15 @@ class UnifiedService:
 
         return espera_endereco(self.conversation, company=self.company, store=self.store)
 
+    def _no_meio_do_pedido(self) -> bool:
+        """Cliente montando pedido agora: carrinho do bot, endereço ou observação pendente."""
+        if self._has_pending_delivery_address_session() or self._has_pending_notes_session():
+            return True
+        try:
+            return bool(self._get_session_manager().get_pending_order_items())
+        except Exception:
+            return False
+
     def _has_pending_notes_session(self) -> bool:
         """Return True when this customer is in the notes collection step of checkout."""
         if not self.conversation:
@@ -1149,9 +1158,20 @@ class UnifiedService:
         _early_human = _early_human or _early_reclamacao
         # Quem trava no meio do pedido ("desisto", "meia hora pra pedir") é
         # venda em risco: escapa do checkout direto para um atendente (07/10).
+        # Regra do dono (11/12): a conversa passa para ele "apenas se o cliente
+        # ficar muito puto mesmo" — ou se perguntar a sério se é robô (o bot
+        # não mente). O resto o bot atende.
+        from apps.whatsapp.intents.raiva import cliente_muito_bravo, pergunta_se_e_robo
+        _early_bravo = not _early_cancel and cliente_muito_bravo(normalized)
+        _early_robo = not _early_bravo and pergunta_se_e_robo(normalized)
+        # Travou só vale no MEIO de um pedido. Fora dele, "tá demorando?" é
+        # pergunta de quem espera a entrega — o bot responde (11/12).
         from apps.whatsapp.intents.travou import travou_no_pedido
-        _early_travou = not _early_reclamacao and not _early_cancel and travou_no_pedido(normalized)
-        _early_human = _early_human or _early_travou
+        _early_travou = (
+            not _early_bravo and not _early_reclamacao and not _early_cancel
+            and travou_no_pedido(normalized) and self._no_meio_do_pedido()
+        )
+        _early_human = _early_human or _early_travou or _early_bravo or _early_robo
         # Combo em montagem: "1, 3, 5" só faz sentido para quem perguntou os
         # sabores. Vem ANTES da detecção de intenção porque um número solto não
         # casa com nada e cairia em UNKNOWN — o cliente responderia a pergunta
@@ -1205,6 +1225,20 @@ class UnifiedService:
                         )
             except Exception as exc:
                 logger.error('[unified] pending checkout text handler failed: %s', exc, exc_info=True)
+
+        if _early_bravo or _early_robo:
+            from apps.whatsapp.intents.handlers import fallback as _fb
+            classe = _fb.ClienteBravoHandler if _early_bravo else _fb.PerguntouSeERoboHandler
+            handler = classe(self.account, self.conversation, self.company)
+            if self.store:
+                handler.store = self.store
+            try:
+                result = handler.handle({'intent': IntentType.FRUSTRATION})
+                resposta = self._resposta_do_handler(result, classe.motivo, classe.__name__)
+                if resposta is not None:
+                    return resposta
+            except Exception as exc:
+                logger.error('[unified] %s falhou: %s', classe.__name__, exc, exc_info=True)
 
         if _early_travou:
             from apps.whatsapp.intents.handlers.fallback import TravouNoPedidoHandler

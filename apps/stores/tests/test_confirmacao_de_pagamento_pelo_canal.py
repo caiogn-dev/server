@@ -33,7 +33,12 @@ class ConfirmacaoPeloCanalTests(TestCase):
         args, kwargs = enviar.call_args
         self.assertIs(args[0], conta)
         self.assertEqual(args[1], '5563984301666')
-        self.assertIn('Pagamento Confirmado', args[2])
+        self.assertIn('Pagamento confirmado', args[2])
+        # No jeito do dono (11/12): "Oii Ana", valor com vírgula, sem "Entrega: Entrega".
+        self.assertTrue(args[2].startswith('Oii Ana!'), args[2])
+        self.assertIn('*R$ 40,00*', args[2])
+        self.assertNotIn('Entrega:', args[2])
+        self.assertNotIn('\n\n', args[2])
         self.assertEqual(kwargs['evento'], 'order_paid')
 
     def test_janela_fechada_nao_chama_a_meta(self):

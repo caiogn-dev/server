@@ -406,14 +406,9 @@ class IntentHandler:
                     # 07/10: "desisto" virou o endereço do Dr. Matheus e o bot
                     # pediu o pagamento. Texto sem cara de endereço não é
                     # aceito às cegas: oferece a localização ou um atendente.
-                    return HandlerResult.buttons(
-                        body=(
-                            "Não consegui achar esse endereço.\n\n"
-                            + PEDIR_LOCALIZACAO
-                            + "\n\nOu chamo alguém da equipe pra fechar com você."
-                        ),
-                        buttons=[{'id': 'contact_support', 'title': '👤 Atendente'}],
-                    )
+                    # Sem botão de Atendente (11/12): a localização resolve, e quem
+                    # escrever "atendente" continua indo para a equipe.
+                    return pedido_de_localizacao("Ainda não achei esse endereço aqui 😔")
                 if attempts >= 2:
                     logger.warning(
                         "[_handle_address_input] Geocode falhou %s vezes — "

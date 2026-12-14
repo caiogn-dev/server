@@ -47,8 +47,12 @@ def test_responde_em_vez_de_ficar_em_silencio():
     envio.assert_called_once()
 
 
-def test_a_resposta_oferece_um_humano():
-    """Sem saída para humano, o último recurso é só mais uma parede."""
+def test_a_conversa_sobe_para_o_dono_sem_botao_de_atendente():
+    """Sem saída para humano, o último recurso é só mais uma parede.
+
+    Desde 11/12 a saída é o próprio dono: a conversa sobe como não lida no
+    painel e o cliente lê "já te respondo", sem botão de atendente.
+    """
     svc = WebhookService()
     capturado = {}
 
@@ -56,11 +60,14 @@ def test_a_resposta_oferece_um_humano():
         capturado['r'] = resposta
 
     with patch.object(WebhookService, '_send_unified_interactive', _captura), \
-         patch.object(WebhookService, '_mark_processed_by_agent'):
+         patch.object(WebhookService, '_mark_processed_by_agent'), \
+         patch('apps.conversations.services.atendimento_humano.marcar_conversa_como_pendente') as pendente:
         svc._ultimo_recurso(_evento(), _mensagem())
 
     ids = [b['id'] for b in (capturado['r'].buttons or [])]
-    assert 'contact_support' in ids
+    assert 'contact_support' not in ids
+    assert 'já te respondo' in capturado['r'].content
+    pendente.assert_called_once()
 
 
 def test_nao_promete_nem_inventa():

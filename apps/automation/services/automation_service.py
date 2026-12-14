@@ -218,8 +218,6 @@ class AutomationService:
 
     def _get_default_auto_messages(self, profile: CompanyProfile) -> List[Dict[str, Any]]:
         """Return the default auto message templates."""
-        menu_link = profile.get_menu_url() or profile.website_url or ''
-        company_name = profile.company_name or 'nosso time'
         _cfg = profile.store if profile.store_id else profile
         cart_delay = max(60, _cfg.abandoned_cart_delay_minutes * 60)
 
@@ -227,54 +225,32 @@ class AutomationService:
             {
                 'event_type': AutoMessage.EventType.WELCOME,
                 'name': 'Boas-vindas principal',
-                'message_text': (
-                    "Olá {customer_name}! 👋\n\n"
-                    f"Bem-vindo(a) à *{company_name}*!\n"
-                    "Como posso ajudar você hoje?"
-                ),
+                'message_text': TEXTOS_PADRAO['welcome'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.MENU,
                 'name': 'Envio automático do cardápio',
-                'message_text': (
-                    "📋 Aqui está nosso cardápio/catálogo:\n"
-                    f"{menu_link}\n\n"
-                    "Qualquer dúvida, basta responder aqui."
-                ),
+                'message_text': TEXTOS_PADRAO['menu'],
                 'priority': 2,
             },
             {
                 'event_type': AutoMessage.EventType.OUT_OF_HOURS,
                 'name': 'Mensagem fora do horário',
-                'message_text': (
-                    f"Obrigado por entrar em contato com a *{company_name}*.\n\n"
-                    "No momento estamos fora do horário de atendimento.\n"
-                    "Responderemos o mais breve possível!"
-                ),
+                'message_text': TEXTOS_PADRAO['out_of_hours'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.CART_ABANDONED,
                 'name': 'Carrinho abandonado',
-                'message_text': (
-                    "Oi {customer_name}! 🛒\n\n"
-                    "Percebi que você deixou alguns itens no carrinho.\n"
-                    "Total: *R$ {cart_total}*.\n\n"
-                    "Deseja finalizar agora com um cupom especial?"
-                ),
+                'message_text': TEXTOS_PADRAO['cart_abandoned'],
                 'delay_seconds': cart_delay,
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.PIX_GENERATED,
                 'name': 'PIX gerado',
-                'message_text': (
-                    "💰 *PIX Gerado!*\n\n"
-                    "Pedido: #{order_number}\n"
-                    "Valor: *R$ {amount}*.\n\n"
-                    "Você quer receber o código aqui ou gerar um novo?"
-                ),
+                'message_text': TEXTOS_PADRAO['pix_generated'],
                 'buttons': [
                     {'id': 'send_pix', 'title': '📱 Receber código'},
                     {'id': 'new_pix', 'title': '🔄 Gerar novo PIX'},
@@ -284,40 +260,25 @@ class AutomationService:
             {
                 'event_type': AutoMessage.EventType.PIX_REMINDER,
                 'name': 'Lembrete PIX',
-                'message_text': (
-                    "⏰ O pagamento PIX ainda não foi confirmado.\n\n"
-                    "Valor: *R$ {amount}*.\n"
-                    "Quer que eu envie o código de novo?"
-                ),
+                'message_text': TEXTOS_PADRAO['pix_reminder'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.PIX_EXPIRED,
                 'name': 'PIX expirado',
-                'message_text': (
-                    "⚠️ O código PIX expirou.\n\n"
-                    "Deseja gerar um novo pagamento agora?"
-                ),
+                'message_text': TEXTOS_PADRAO['pix_expired'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.PAYMENT_CONFIRMED,
                 'name': 'Pagamento confirmado',
-                'message_text': (
-                    "✅ Pagamento confirmado!\n\n"
-                    "Pedido: #{order_number}\n"
-                    "Valor: R$ {amount}.\n\n"
-                    "Seu pedido já está sendo preparado."
-                ),
+                'message_text': TEXTOS_PADRAO['payment_confirmed'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.PAYMENT_FAILED,
                 'name': 'Pagamento falhou',
-                'message_text': (
-                    "❌ O pagamento não foi identificado.\n\n"
-                    "Deseja gerar outro PIX ou pagar por cartão?"
-                ),
+                'message_text': TEXTOS_PADRAO['payment_failed'],
                 'priority': 1,
             },
             {
@@ -335,23 +296,13 @@ class AutomationService:
             {
                 'event_type': AutoMessage.EventType.ORDER_READY,
                 'name': 'Pedido pronto',
-                # `{proximo_passo}` vira "Pode vir buscar!" ou "Já vai sair
-                # para entrega." conforme o pedido. O texto antigo dizia as
-                # duas coisas na mesma frase e se contradizia.
-                'message_text': (
-                    "⏱️ Pedido #{order_number} está pronto!\n\n"
-                    "{proximo_passo}"
-                ),
+                'message_text': TEXTOS_PADRAO['order_ready'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.ORDER_SHIPPED,
                 'name': 'Pedido enviado',
-                'message_text': (
-                    "🚚 Pedido #{order_number} saiu para entrega!\n\n"
-                    "Rastreio: {tracking_code}.\n"
-                    "Previsão: {delivery_estimate}."
-                ),
+                'message_text': TEXTOS_PADRAO['order_shipped'],
                 'priority': 1,
             },
             {
@@ -369,19 +320,13 @@ class AutomationService:
             {
                 'event_type': AutoMessage.EventType.ORDER_CANCELLED,
                 'name': 'Pedido cancelado',
-                'message_text': (
-                    "🛑 Pedido #{order_number} foi cancelado.\n\n"
-                    "Se precisar de ajuda, fale conosco aqui."
-                ),
+                'message_text': TEXTOS_PADRAO['order_cancelled'],
                 'priority': 1,
             },
             {
                 'event_type': AutoMessage.EventType.FEEDBACK_REQUEST,
                 'name': 'Solicitar avaliação',
-                'message_text': (
-                    "💬 Oi {customer_name}, gostaríamos de saber como foi.\n\n"
-                    "Você pode responder esta mensagem com sua avaliação?"
-                ),
+                'message_text': TEXTOS_PADRAO['feedback_request'],
                 'priority': 2,
             },
         ]

@@ -160,7 +160,7 @@ class AddressLoopEscapeTests(_Base):
         )
         with patch('apps.stores.services.geo.geo_service.geocode', return_value=None):
             resp = svc.process_message('Tem como eu falar com um atendente')
-        self.assertIn('atendente', (resp.content or '').lower())
+        self.assertIn('já te respondo', (resp.content or '').lower())
         self.assertFalse(self._handler()._get_session_manager().is_waiting_for_address())
 
 
@@ -183,8 +183,7 @@ class UnknownFallbackTests(_Base):
         self.assertNotIn('identificar', body.lower())
         self.assertNotIn('não entendi', body.lower())
         ids = [b['id'] for b in res.interactive_data['buttons']]
-        self.assertIn('view_menu', ids)
-        self.assertIn('contact_support', ids)
+        self.assertEqual(ids, ['view_menu'])  # sem Atendente desde 11/12
 
     def test_repeated_unknown_is_silent(self):
         self._unknown().handle({'original_message': 'askjdh qweqwe'})

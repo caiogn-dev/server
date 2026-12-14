@@ -27,6 +27,8 @@ MOTIVOS = {
     'cliente_pediu': 'Cliente pediu atendente',
     'reclamacao': 'Reclamação do pedido',
     'travou_no_pedido': 'Travou no pedido',
+    'cliente_bravo': 'Cliente muito bravo',
+    'perguntou_se_e_robo': 'Perguntou se é robô',
 }
 
 

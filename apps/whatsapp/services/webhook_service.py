@@ -1007,25 +1007,21 @@ class WebhookService:
             return False
 
         try:
+            # No jeito do dono (11/12): sem "não consegui responder 😕" e sem
+            # botão de atendente. A conversa sobe no painel como não lida — quem
+            # responde a seguir é o dono.
             resposta = UnifiedResponse(
-                content=(
-                    'Recebi sua mensagem, mas não consegui responder direito agora 😕\n\n'
-                    'Quer falar com uma pessoa da equipe?'
-                ),
+                content='Oii! Só um instante que já te respondo ☺️',
                 source=ResponseSource.FALLBACK,
-                buttons=[
-                    {'id': 'contact_support', 'title': '👤 Falar com atendente'},
-                    {'id': 'view_menu', 'title': '📋 Ver cardápio'},
-                ],
-                interactive_type='buttons',
-                interactive_data={'buttons': [
-                    {'id': 'contact_support', 'title': '👤 Falar com atendente'},
-                    {'id': 'view_menu', 'title': '📋 Ver cardápio'},
-                ]},
                 metadata={'intent': 'ultimo_recurso'},
             )
             self._send_unified_interactive(event, message, resposta)
             self._mark_processed_by_agent(message)
+            try:
+                from apps.conversations.services.atendimento_humano import marcar_conversa_como_pendente
+                marcar_conversa_como_pendente(conversa)
+            except Exception:
+                logger.warning('[pipeline] Último recurso: não subiu a conversa no painel', exc_info=True)
             logger.warning(
                 '[pipeline] Último recurso enviado — cliente não ficou sem resposta',
                 extra={'pipeline.last_resort': True, 'message_id': str(message.id)},
@@ -1157,11 +1153,7 @@ class WebhookService:
             MessageService().send_text_message(
                 account_id=str(event.account.id),
                 to=message.from_number,
-                text=(
-                    "✅ *Comprovante recebido!*\n\n"
-                    "Vou verificar seu pagamento e confirmar o pedido em breve. 🙏\n\n"
-                    "Caso precise de ajuda, é só chamar!"
-                ),
+                text="Recebemos o comprovante 🙏\nJá vou conferir e te confirmo",
                 reply_to=str(message.whatsapp_message_id),
             )
             self._mark_processed_by_agent(message)
@@ -1777,10 +1769,7 @@ class WebhookService:
             )
             self._forcar_atendimento_humano(message, motivo='catalogo_sem_loja')
             return UnifiedResponse(
-                content=(
-                    "Recebi seu pedido pelo catálogo! 🛒\n\n"
-                    "Um atendente confirma os itens com você em instantes. 😊"
-                ),
+                content="Recebi seu pedido! 🫶\nSó um instante que já confirmo os itens com você",
                 source=ResponseSource.HANDLER,
                 metadata={
                     'intent': 'catalog_order',
@@ -1848,10 +1837,9 @@ class WebhookService:
             resumo = self._resumo_do_pedido_de_catalogo(product_items)
             return UnifiedResponse(
                 content=(
-                    "Recebi seu pedido pelo catálogo! 🛒\n\n"
-                    f"{resumo}\n\n"
-                    "Só preciso confirmar os itens com você — um atendente "
-                    "responde aqui em instantes. 😊"
+                    "Recebi seu pedido! 🫶\n"
+                    f"{resumo}\n"
+                    "Só um instante que já confirmo os itens com você"
                 ),
                 source=ResponseSource.HANDLER,
                 metadata={

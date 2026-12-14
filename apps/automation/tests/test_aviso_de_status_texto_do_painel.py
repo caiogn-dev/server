@@ -85,10 +85,10 @@ def test_preparo_de_retirada_sai_com_o_texto_do_painel(loja):
     pedido = _pedido(loja, prep_minutes=40)
     texto = _texto_enviado(pedido, 'preparing')
 
-    assert 'Seu pedido está sendo preparado!' in texto
-    assert 'Olá Maria,' in texto
-    assert f'Pedido #{pedido.order_number} em preparação.' in texto
-    assert 'Falta aproximadamente 40 minutos!' in texto
+    # Jeito do dono (11/12): "Oii Maria! Seu pedido já está sendo preparado 😋".
+    assert texto.startswith('Oii Maria!')
+    assert 'sendo preparado' in texto
+    assert 'Fica pronto em uns 40 min' in texto
     assert 'caminho' not in texto
     assert '{' not in texto
 
@@ -100,9 +100,9 @@ def test_preparo_sem_tempo_tira_a_linha_do_tempo(loja):
     pedido = _pedido(loja, prep_minutes=0)
     texto = _texto_enviado(pedido, 'preparing')
 
-    assert 'Falta aproximadamente' not in texto
+    assert 'Fica pronto' not in texto
     assert '{' not in texto
-    assert texto.endswith('em preparação.')
+    assert texto.rstrip().endswith('😋')
 
 
 @pytest.mark.django_db
@@ -110,8 +110,7 @@ def test_confirmado_mostra_total_e_tempo(loja):
     pedido = _pedido(loja)
     texto = _texto_enviado(pedido, 'confirmed')
 
-    assert 'Pedido Confirmado!' in texto
-    assert f'recebemos seu pedido #{pedido.order_number}' in texto
+    assert 'Recebemos seu pedido' in texto
     assert 'R$ 76,43' in texto
     assert '40 min' in texto
 
@@ -124,7 +123,7 @@ def test_saiu_para_entrega_mostra_o_endereco(loja):
     )
     texto = _texto_enviado(pedido, 'out_for_delivery')
 
-    assert 'Seu pedido saiu para entrega!' in texto
+    assert 'saiu pra entrega' in texto
     assert 'Quadra 110 Norte Alameda 8, 29' in texto
 
 
@@ -133,8 +132,8 @@ def test_entregue_de_retirada_nao_fala_em_entrega(loja):
     pedido = _pedido(loja)
     texto = _texto_enviado(pedido, 'delivered')
 
-    assert 'retirado' in texto
     assert 'entregue' not in texto.lower()
+    assert 'entrega' not in texto.lower()
 
 
 def test_linha_com_variavel_vazia_some_e_nao_sobra_buraco():

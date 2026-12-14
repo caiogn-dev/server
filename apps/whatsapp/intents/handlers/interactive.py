@@ -156,7 +156,6 @@ class InteractiveReplyHandler(IntentHandler):
                     'title': 'Escolha uma opção',
                     'rows': [
                         {'id': 'view_menu',       'title': '📋 Ver Cardápio',        'description': 'Veja nossos pratos e preços'},
-                        {'id': 'contact_support', 'title': '👤 Falar com Atendente', 'description': 'Prefere falar com um humano?'},
                     ],
                 }],
             )
@@ -202,11 +201,8 @@ class InteractiveReplyHandler(IntentHandler):
 
         logger.warning('[InteractiveReplyHandler] Unhandled reply_id=%s', reply_id)
         return HandlerResult.buttons(
-            body="Como posso ajudar? 👇",
-            buttons=[
-                {'id': 'view_menu', 'title': '📋 Cardápio'},
-                {'id': 'contact_support', 'title': '👤 Atendente'},
-            ],
+            body="Oii! Me conta o que você precisa ☺️",
+            buttons=[{'id': 'view_menu', 'title': '📋 Cardápio'}],
         )
 
     _EXEMPLO_DE_ENDERECO = "\n_Ex.: Quadra 304 Sul, Alameda 2, Lote 5_"
@@ -1193,11 +1189,8 @@ class InteractiveReplyHandler(IntentHandler):
 
         if not last_order:
             return HandlerResult.buttons(
-                body="😕 Não encontrei um pedido recente para repetir.\n\nQuer ver o cardápio?",
-                buttons=[
-                    {'id': 'view_menu', 'title': '📋 Ver Cardápio'},
-                    {'id': 'contact_support', 'title': '👤 Atendente'},
-                ],
+                body="Não achei um pedido recente pra repetir 😔\n\nQual seria o pedido hoje?",
+                buttons=[{'id': 'view_menu', 'title': '📋 Cardápio'}],
             )
 
         try:

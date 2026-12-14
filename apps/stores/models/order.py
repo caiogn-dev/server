@@ -646,18 +646,20 @@ class StoreOrder(BaseModel):
             )
             return
 
+        # No jeito do dono (11/12): curto, sem título em negrito, "{oi}" =
+        # "Oii Ana" ou só "Oii" — nunca "Olá Cliente".
         default_message_map = {
-            self.OrderStatus.PROCESSING: "⏳ *Pedido em Processamento!*\n\nOlá {customer_name}!\n\nSeu pedido #{order_number} está sendo processado!",
-            self.OrderStatus.CONFIRMED: "✅ *Pedido Confirmado!*\n\nOlá {customer_name}! Seu pedido #{order_number} foi confirmado e logo começaremos a preparar. 🙌",
-            self.OrderStatus.PAID: "💰 *Pagamento Confirmado!*\n\nOlá {customer_name}!\n\nO pagamento do pedido #{order_number} foi confirmado!",
-            self.OrderStatus.PREPARING: "👨‍🍳 *Seu pedido está sendo preparado!*\n\nOlá {customer_name}! O pedido #{order_number} está na cozinha. Em breve estará pronto!",
-            self.OrderStatus.READY: "📦 *Pedido Pronto!*\n\nOlá {customer_name}!\n\nSeu pedido #{order_number} está pronto!",
-            self.OrderStatus.SHIPPED: "🚚 *Pedido Enviado!*\n\nOlá {customer_name}!\n\nSeu pedido #{order_number} foi enviado!",
-            self.OrderStatus.OUT_FOR_DELIVERY: "🛵 *Pedido saiu para entrega!*\n\nOlá {customer_name}! Seu pedido #{order_number} saiu para entrega. Fique de olho! 👀",
-            self.OrderStatus.DELIVERED: "📦 *Pedido entregue!*\n\nOlá {customer_name}! Seu pedido #{order_number} foi entregue. Não se esqueça de nos avaliar! Sua opinião é muito importante para nós. 🌟",
-            self.OrderStatus.COMPLETED: "✨ *Pedido Finalizado!*\n\nOlá {customer_name}!\n\nObrigado pela sua compra #{order_number}!",
-            self.OrderStatus.CANCELLED: "❌ *Pedido Cancelado*\n\nOlá {customer_name}!\n\nSeu pedido #{order_number} foi cancelado.",
-            self.OrderStatus.REFUNDED: "💳 *Pedido Reembolsado!*\n\nOlá {customer_name}!\n\nSeu pedido #{order_number} foi reembolsado!",
+            self.OrderStatus.PROCESSING: "{oi}! Recebemos seu pedido 🫶",
+            self.OrderStatus.CONFIRMED: "{oi}! Seu pedido foi confirmado e já vai pra produção 🫶",
+            self.OrderStatus.PAID: "{oi}! Pagamento confirmado, muito obrigado 🫶",
+            self.OrderStatus.PREPARING: "{oi}! Seu pedido já está sendo preparado 😋",
+            self.OrderStatus.READY: "{oi}! Seu pedido está pronto 🫶",
+            self.OrderStatus.SHIPPED: "{oi}! Seu pedido foi enviado 🫶",
+            self.OrderStatus.OUT_FOR_DELIVERY: "{oi}! Seu pedido saiu pra entrega 🫶",
+            self.OrderStatus.DELIVERED: "Bom apetite! 😋\nRecebeu certinho? Qualquer coisa é só me chamar aqui 🌹",
+            self.OrderStatus.COMPLETED: "Muito obrigado pela preferência 🫶",
+            self.OrderStatus.CANCELLED: "{oi}, seu pedido foi cancelado\nSe quiser refazer ou tiver alguma dúvida, é só me chamar aqui 🙏",
+            self.OrderStatus.REFUNDED: "{oi}! O reembolso do seu pedido foi feito 🙏",
         }
 
         # Allow store to override the 4 main delivery status messages
@@ -693,9 +695,11 @@ class StoreOrder(BaseModel):
 
         try:
             # Format message
+            from apps.automation.textos_de_aviso import oi
             message_text = message_template.format(
                 customer_name=self.customer_name or 'Cliente',
                 order_number=self.order_number,
+                oi=oi(self.customer_name),
             )
             from apps.automation.textos_de_aviso import com_link_para_acompanhar
             message_text = com_link_para_acompanhar(message_text, self, new_status)

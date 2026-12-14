@@ -128,7 +128,6 @@ class TrackOrderHandler(IntentHandler):
                     body=response,
                     buttons=[
                         {'id': f'track_{last_order.id}', 'title': '🔄 Atualizar'},
-                        {'id': 'contact_support', 'title': '📞 Suporte'},
                     ],
                 )
             return HandlerResult.text(response)

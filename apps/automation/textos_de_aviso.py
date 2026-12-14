@@ -8,34 +8,51 @@ real do pedido; linha cujo dado falta some inteira.
 """
 import re
 
-#: Textos padrão dos avisos de status, por evento. Chaves entre chaves simples.
+#: Textos padrão das mensagens automáticas, por evento. Chaves entre chaves simples.
+#:
+#: No jeito do dono (11/12, estudo de ~11 mil mensagens dele): curto, sem
+#: título em negrito, sem linha em branco no meio, sem "Olá cliente" — `{oi}`
+#: vira "Oii Ana" ou só "Oii". Negrito só no valor. Emoji afetivo no fim.
 TEXTOS_PADRAO = {
+    'welcome': "{oi}! Qual seria o pedido hoje? ☺️",
+    'menu': "Aqui está nosso cardápio 😋\n{menu_url}\nQualquer dúvida é só me chamar aqui",
+    'out_of_hours': (
+        "{oi}! No momento estamos fora do horário 😔\n"
+        "Mas dá pra agendar seu pedido pelo site: {website_url}\n"
+        "Assim que abrirmos eu te respondo 🫶"
+    ),
+    'cart_abandoned': (
+        "{oi}! Vi que seu pedido ficou na sacola\n"
+        "Total: *R$ {cart_total}*\n"
+        "Vamos finalizar? ☺️"
+    ),
+    'pix_generated': "Pix de *R$ {amount}* gerado 🫶\nQuer o código aqui ou prefere gerar um novo?",
+    'pix_reminder': "{oi}! O Pix de *R$ {amount}* ainda não caiu aqui\nQuer que eu mande o código de novo?",
+    'pix_expired': "O código Pix expirou 😔\nQuer que eu gere um novo?",
+    'payment_confirmed': "Pagamento recebido! Muito obrigado 🫶\nSeu pedido já vai pra produção",
+    'payment_failed': "{oi}! O pagamento não foi identificado 😔\nQuer que eu gere outro Pix ou prefere cartão?",
     'order_confirmed': (
-        "✅ *Pedido Confirmado!*\n\n"
-        "Olá {primeiro_nome}, recebemos seu pedido #{order_number}.\n\n"
-        "💰 *Total:* R$ {total}\n"
-        "⏱️ *Tempo:* {tempo} min\n\n"
-        "Vamos preparar com carinho!"
+        "{oi}! Recebemos seu pedido 🫶\n"
+        "Total: *R$ {total}*\n"
+        "Fica pronto em uns {tempo} min"
     ),
-    'order_preparing': (
-        "👨‍🍳 *Seu pedido está sendo preparado!*\n\n"
-        "Olá {primeiro_nome},\n\n"
-        "Pedido #{order_number} em preparação.\n"
-        "⏱️ Falta aproximadamente {tempo} minutos!"
-    ),
-    'order_out_for_delivery': (
-        "🛵 *Seu pedido saiu para entrega!*\n\n"
-        "Olá {primeiro_nome},\n\n"
-        "Pedido #{order_number} a caminho!\n"
-        "📍 {endereco}"
-    ),
-    'order_delivered': (
-        "✨ *Pedido {entregue_ou_retirado}!*\n\n"
-        "Olá {primeiro_nome},\n\n"
-        "Seu pedido #{order_number} foi {entregue_ou_retirado}! 🎉\n\n"
-        "Esperamos que aproveite!"
-    ),
+    'order_preparing': "{oi}! Seu pedido já está sendo preparado 😋\nFica pronto em uns {tempo} min",
+    'order_ready': "{oi}! Seu pedido está pronto 🫶\n{proximo_passo}",
+    'order_shipped': "{oi}! Seu pedido foi enviado 🫶\nRastreio: {tracking_code}\nPrevisão: {delivery_estimate}",
+    'order_out_for_delivery': "{oi}! Seu pedido saiu pra entrega 🫶\n📍 {endereco}",
+    'order_delivered': "Bom apetite! 😋\nRecebeu certinho? Qualquer coisa é só me chamar aqui 🌹",
+    'order_cancelled': "{oi}, seu pedido foi cancelado\nSe quiser refazer ou tiver alguma dúvida, é só me chamar aqui 🙏",
+    'feedback_request': "{oi}! Recebeu certinho? ☺️\nMe conta o que achou, sua opinião ajuda muito a gente 🫶",
 }
+
+
+def oi(nome: str = '') -> str:
+    """"Oii Ana" com o primeiro nome; só "Oii" sem nome — nunca "Olá cliente"."""
+    nome = (nome or '').strip()
+    if not nome or nome.lower() == 'cliente' or not any(c.isalpha() for c in nome):
+        return 'Oii'
+    return f'Oii {nome.split()[0].capitalize()}'
+
 
 _CHAVE = re.compile(r'\{(\w+)\}')
 
@@ -107,7 +124,7 @@ def com_link_para_acompanhar(texto: str, pedido, status: str) -> str:
     link = _link_do_pedido(pedido)
     if not link or link in (texto or ''):
         return texto
-    return f'{texto}\n\nAcompanhe a entrega: {link}'
+    return f'{texto}\nAcompanhe a entrega: {link}'
 
 
 def variaveis_do_pedido(pedido) -> dict:
@@ -122,12 +139,13 @@ def variaveis_do_pedido(pedido) -> dict:
         # Sem nome, "Olá cliente," — sumir com a linha levaria junto o número
         # do pedido ("Olá {primeiro_nome}, recebemos seu pedido #...").
         'primeiro_nome': nome.split()[0].capitalize() if nome else 'cliente',
+        'oi': oi(nome),
         'order_number': pedido.order_number,
         'order_total': pedido.total,
         'total': _reais(pedido.total),
         'tempo': tempo or '',
         'endereco': '' if eh_retirada else _endereco(pedido.delivery_address),
         'entregue_ou_retirado': 'retirado' if eh_retirada else 'entregue',
-        'proximo_passo': 'Pode vir buscar! 😊' if eh_retirada else 'Já vai sair para entrega.',
+        'proximo_passo': 'Pode vir buscar!' if eh_retirada else 'Já já sai pra entrega!',
         'link_do_pedido': _link_do_pedido(pedido),
     }

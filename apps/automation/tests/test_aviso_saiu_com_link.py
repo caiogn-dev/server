@@ -85,7 +85,7 @@ def test_saiu_para_entrega_leva_o_link_do_pedido(loja):
 
     assert pedido.access_token
     assert _link(pedido) in texto
-    assert 'a caminho' in texto  # o texto do dono continua lá
+    assert 'saiu pra entrega' in texto  # o texto do dono continua lá
 
 
 @pytest.mark.django_db

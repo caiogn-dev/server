@@ -389,10 +389,10 @@ class MercadoPagoWebhookView(APIView):
             from apps.core.utils import telefone_para_envio_e164
             phone = telefone_para_envio_e164(order.customer_phone)
             
-            # Build message
-            items_text = []
-            for item in order.items.all():
-                items_text.append(f"• {item.quantity}x {item.product_name}")
+            # No jeito do dono (11/12): curto, sem título em negrito, sem
+            # "📦 Entrega: Entrega", valor com vírgula e negrito só no total.
+            from apps.automation.textos_de_aviso import _reais, oi
+            items_text = [f"{item.quantity}x {item.product_name}" for item in order.items.all()]
             
             # A promessa em horário de relógio, a partir do pagamento. "~3 min"
             # na vitrine e nenhuma previsão aqui geravam reclamação de demora
@@ -402,18 +402,14 @@ class MercadoPagoWebhookView(APIView):
                 from apps.stores.services.prazo_de_entrega import janela
                 quando = janela(order.store, order.paid_at or timezone.now())
                 if quando:
-                    previsao = f"\n🕐 Chega entre {quando}"
+                    previsao = f"Chega entre {quando}"
 
-            message = f"""✅ *Pagamento Confirmado!*
-
-🛒 Pedido: #{order.order_number}
-
-{chr(10).join(items_text)}
-
-💰 Total: R$ {float(order.total):.2f}
-📦 Entrega: {order.get_delivery_method_display()}{previsao}
-
-Obrigado pela preferência! 🎉"""
+            message = '\n'.join(linha for linha in [
+                f"{oi(order.customer_name)}! Pagamento confirmado, muito obrigado 🫶",
+                *items_text,
+                f"Total: *R$ {_reais(order.total)}*",
+                previsao or 'Já foi pra produção!',
+            ] if linha)
             
             from apps.automation.mensageiro import enviar_texto
             enviada = enviar_texto(

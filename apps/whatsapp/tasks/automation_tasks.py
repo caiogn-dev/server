@@ -15,6 +15,7 @@ import logging
 from apps.core.pii import mask_phone
 
 from apps.automation.mensageiro import envio_unico
+from apps.automation.textos_de_aviso import oi as _oi
 
 logger = logging.getLogger(__name__)
 
@@ -82,19 +83,11 @@ PIX_TEMPLATES = {
 # O lembrete de sessão (carrinho do BOT) não tem AutoMessage no painel: o texto
 # mora aqui, mas como TABELA, do mesmo jeito que os outros — três variações da
 # mesma mensagem, não três blocos de if.
+#: No jeito do dono (11/12): {oi} = "Oii Ana" / "Oii" — nunca "Oi, você!".
 TEXTOS_DO_LEMBRETE_DE_SESSAO = {
-    '5min': (
-        "Oi, {nome}! 👋 Parece que você estava finalizando um pedido.\n\n"
-        "Ainda quer continuar? Estou aqui pra ajudar! 😊"
-    ),
-    '20min': (
-        "Oi, {nome}! 👋 Você deixou itens no carrinho.\n\n"
-        "Quer continuar seu pedido? 😊"
-    ),
-    '2h': (
-        "Ei, {nome}! 🥗 Seu carrinho ainda está te esperando.\n\n"
-        "Posso te ajudar a finalizar o pedido?"
-    ),
+    '5min': "{oi}! Vi que você estava finalizando o pedido\nVamos continuar? ☺️",
+    '20min': "{oi}! Seu pedido ficou na sacola\nQuer que eu finalize pra você? 🫶",
+    '2h': "{oi}! Sua sacola ainda está te esperando 😋\nPosso te ajudar a finalizar?",
 }
 
 #: Quando a etapa 2h/24h não tem template próprio e cai no `cart_abandoned`
@@ -781,7 +774,7 @@ def send_session_cart_reminder(self, session_id: str, reminder_type: str):
 
             body = TEXTOS_DO_LEMBRETE_DE_SESSAO.get(
                 reminder_type, TEXTOS_DO_LEMBRETE_DE_SESSAO['2h'],
-            ).format(nome=first_name)
+            ).format(nome=first_name, oi=_oi(session.customer_name))
             # O lembrete das 2 h cita a promoção de hoje (recuperador, 28/09).
             # Falha aqui não pode derrubar o lembrete.
             if reminder_type == '2h':
@@ -898,17 +891,11 @@ def _reengagement_content(store, profile):
         .values_list('name', flat=True)
         .first()
     )
+    # No jeito do dono (11/12): curto, sem linha em branco.
     if product_name:
-        body = (
-            f"Sentimos sua falta aqui na {store.name}! 😊\n\n"
-            f"Que tal pedir {product_name} hoje? "
-            f"Temos novidades no cardápio esperando por você."
-        )
+        body = f"Oii! Que saudade 🥰\nQue tal pedir {product_name} da {store.name} hoje?"
     else:
-        body = (
-            f"Sentimos sua falta aqui na {store.name}! 😊\n\n"
-            f"Temos novidades no cardápio esperando por você."
-        )
+        body = f"Oii! Que saudade 🥰\nTem novidade no cardápio da {store.name} esperando por você"
 
     buttons = [{'id': 'view_menu', 'title': '📋 Ver Cardápio'}]
     settings_data = getattr(profile, 'settings', None) or {}

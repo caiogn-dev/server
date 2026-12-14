@@ -35,12 +35,34 @@ class HumanHandoffHandler(IntentHandler):
         return self._resposta(havia_pedido)
 
     def _resposta(self, havia_pedido: bool) -> HandlerResult:
-        pedido = "Sem problema: deixei seu pedido de lado; o atendente monta com você.\n" if havia_pedido else ""
+        # No jeito do dono (11/12): quem responde a seguir é ele mesmo — nada
+        # de "Transferindo para atendimento humano".
+        if havia_pedido:
+            return HandlerResult.text(
+                "Claro! Já deixei seu pedido de lado, só um instante que monto com você aqui ☺️"
+            )
+        return HandlerResult.text("Claro! Só um instante que já te respondo ☺️")
+
+
+class ClienteBravoHandler(HumanHandoffHandler):
+    """Cliente muito bravo (raiva.py): perdão no jeito do dono e a conversa é dele (11/12)."""
+
+    motivo = 'cliente_bravo'
+
+    def _resposta(self, havia_pedido: bool) -> HandlerResult:
+        return HandlerResult.text("Peço perdão de coração 🙏\n\nJá tô vendo isso aqui agora pra você")
+
+
+class PerguntouSeERoboHandler(HumanHandoffHandler):
+    """"É robô?" a sério: o bot não mente — e chama a equipe (11/12)."""
+
+    motivo = 'perguntou_se_e_robo'
+
+    def _resposta(self, havia_pedido: bool) -> HandlerResult:
+        loja = getattr(self.store, 'name', '') if getattr(self, 'store', None) else ''
+        daqui = f" da {loja}" if loja else ""
         return HandlerResult.text(
-            f"👨‍💼 *Transferindo para atendimento humano...*\n\n"
-            f"{pedido}"
-            f"Um de nossos atendentes vai te atender em breve.\n"
-            f"Por favor, aguarde um momento. 🙏"
+            f"Aqui é o atendimento automático{daqui} ☺️\n\nJá chamei a equipe pra falar com você"
         )
 
 
@@ -77,8 +99,8 @@ class TravouNoPedidoHandler(HumanHandoffHandler):
     def _resposta(self, havia_pedido: bool) -> HandlerResult:
         pedido = f"\n\nSeu pedido:\n{self._resumo}" if self._resumo else ""
         return HandlerResult.text(
-            "Poxa, desculpa pela volta toda! 🙏\n\n"
-            "Já chamei alguém da equipe pra fechar seu pedido com você agora."
+            "Peço perdão pela volta toda 🙏\n\n"
+            "Já vou fechar seu pedido com você aqui"
             f"{pedido}"
         )
 
@@ -98,9 +120,8 @@ class ReclamacaoHandler(HumanHandoffHandler):
 
     def _resposta(self, havia_pedido: bool) -> HandlerResult:
         return HandlerResult.text(
-            "Poxa, sinto muito por isso! 😔\n\n"
-            "Já chamei um atendente para resolver com você agora mesmo. "
-            "Se puder, mande uma foto do pedido. 🙏"
+            "Poxa, peço perdão 😔\n\n"
+            "Me manda uma foto do pedido por gentileza, que já vejo isso pra você"
         )
 
 
@@ -165,11 +186,8 @@ class AffirmativeHandler(IntentHandler):
 
         # Sem contexto claro — só as duas saídas reais: catálogo ou humano
         return HandlerResult.buttons(
-            body="Claro! O que você gostaria de fazer? 😊",
-            buttons=[
-                {'id': 'view_menu', 'title': '📋 Cardápio'},
-                {'id': 'contact_support', 'title': '👤 Atendente'},
-            ],
+            body="Combinado! Qual seria o pedido? ☺️",
+            buttons=[{'id': 'view_menu', 'title': '📋 Cardápio'}],
         )
 
 
@@ -236,12 +254,10 @@ class UnknownHandler(IntentHandler):
         except Exception as exc:
             logger.warning("[UnknownHandler] Erro no cooldown de unknown: %s", exc)
         logger.info("[UnknownHandler] Mensagem não reconhecida — enviando atalhos")
+        # Sem menu de botões (11/12): o dono pergunta direto. Botão, só o do cardápio.
         return HandlerResult.buttons(
-            body="Como posso te ajudar? 👇",
-            buttons=[
-                {'id': 'view_menu', 'title': '📋 Cardápio'},
-                {'id': 'contact_support', 'title': '👤 Atendente'},
-            ],
+            body="Oii! Me conta o que você precisa ☺️",
+            buttons=[{'id': 'view_menu', 'title': '📋 Cardápio'}],
         )
 
     _POR_EXTENSO = {

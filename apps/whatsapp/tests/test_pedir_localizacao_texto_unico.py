@@ -180,11 +180,9 @@ class CaminhosDoCheckoutTest(TestCase):
             primeira = self.handler._handle_address_input('lugar que não existe')
             segunda = self.handler._handle_address_input('desisto')
         self.assertPedeLocalizacao(primeira, 'Não consegui localizar')
-        # 2ª falha: botões com "Atendente" (não cabe junto do botão de localização).
-        self.assertEqual(segunda.interactive_type, 'buttons')
-        self.assertIn(PEDIR_LOCALIZACAO, segunda.interactive_data['body'])
-        for emoji in ('📍', '📎', '📌'):
-            self.assertNotIn(emoji, segunda.interactive_data['body'])
+        # 2ª falha: o botão de localização de novo, sem "Atendente" (dono, 11/12).
+        self.assertPedeLocalizacao(segunda, 'Ainda não achei')
+        self.assertEqual(segunda.interactive_data['fallback_text'].count(PEDIR_LOCALIZACAO), 1)
 
     def test_pedido_de_endereco_dos_botoes_de_entrega(self):
         sm = self.handler._get_session_manager()
