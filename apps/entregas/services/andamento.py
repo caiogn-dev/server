@@ -23,6 +23,38 @@ class ForaDeRota(Exception):
     """Posição sem rota em andamento: o app desliga o GPS (HTTP 409)."""
 
 
+#: "Entreguei" a mais que isso do pino, com GPS bom e recente, pede confirmação.
+LONGE_M = 500
+#: Só acusa com GPS que dá para confiar: recente e preciso.
+GPS_RECENTE = timedelta(minutes=3)
+GPS_PRECISO_M = 100
+
+
+class Longe(RotaInvalida):
+    """14/12: Guilhermy marcou a Elinete a 2,7 km do endereço dela (32 s depois
+    da Nair). Ela recebeu "Bom apetite!" sem ter recebido e o cartão na entrega
+    virou pago. Com GPS confiável longe do pino, o app pergunta antes."""
+
+    def __init__(self, distancia_m: int):
+        self.distancia_m = distancia_m
+        km = f'{distancia_m / 1000:.1f}'.replace('.', ',') + ' km' if distancia_m >= 1000 else f'{distancia_m} m'
+        super().__init__(f'Você está a {km} desse endereço. Marque quando entregar lá.')
+
+
+def distancia_ate(rota: Rota, parada: Parada, *, agora=None) -> int | None:
+    """Metros do GPS do entregador até o pino da parada — None sem GPS confiável."""
+    agora = agora or timezone.now()
+    if None in (rota.pos_lat, rota.pos_lng, rota.pos_em, parada.lat, parada.lng):
+        return None
+    if agora - rota.pos_em > GPS_RECENTE:
+        return None
+    if rota.pos_precisao_m is not None and rota.pos_precisao_m > GPS_PRECISO_M:
+        return None
+    from apps.entregas.services.montagem import Ponto, haversine_m
+    return round(haversine_m(Ponto(float(rota.pos_lat), float(rota.pos_lng)),
+                             Ponto(float(parada.lat), float(parada.lng))))
+
+
 def _limpar_posicao(rota: Rota) -> list[str]:
     rota.pos_lat = rota.pos_lng = rota.pos_precisao_m = rota.pos_em = rota.pos_recebida_em = None
     return ['pos_lat', 'pos_lng', 'pos_precisao_m', 'pos_em', 'pos_recebida_em']
@@ -69,15 +101,24 @@ def _resolver(parada: Parada):
         raise RotaInvalida('Inicie a rota primeiro.')
 
 
-def marcar_entregue(parada: Parada, *, agora=None) -> Rota:
+def marcar_entregue(parada: Parada, *, agora=None, conferir_distancia: bool = False) -> Rota:
+    """`conferir_distancia`: o toque do entregador no app. O painel não confere."""
     agora = agora or timezone.now()
     with transaction.atomic():
         atual = _parada_travada(parada)
         _resolver(atual)
+        distancia = distancia_ate(atual.rota, atual, agora=agora)
+        longe = distancia is not None and distancia > LONGE_M
+        if longe and conferir_distancia:
+            raise Longe(distancia)
         # Parada resolvida ANTES dos pedidos: o receiver do status à mão a encontra já fechada.
         atual.status, atual.resolvida_em = Parada.Status.ENTREGUE, agora
         atual.save(update_fields=['status', 'resolvida_em', 'updated_at'])
         for pedido in atual.pedidos.select_for_update(of=('self',)).order_by('pk'):
+            if longe:
+                # Fica no pedido: quem olha depois sabe que foi marcado longe.
+                pedido.metadata = {**(pedido.metadata or {}), 'entregue_longe_m': distancia}
+                pedido.save(update_fields=['metadata', 'updated_at'])
             if pedido.status not in _RESOLVIDOS:
                 OrderService().update_status(pedido, 'delivered')
         concluir_se_acabou(atual.rota, agora=agora)

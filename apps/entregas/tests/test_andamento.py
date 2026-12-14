@@ -29,7 +29,9 @@ def rota_na_rua_com_um_pedido(rota_enviada_com_um_pedido):
     rota, parada, pedido = rota_enviada_com_um_pedido
     iniciar_rota(rota)
     rota.refresh_from_db()
-    registrar_posicao(rota, lat=-10.19, lng=-48.31, precisao_m=8, em=timezone.now() - timedelta(seconds=5))
+    # Na porta do cliente: é dali que se marca entregue (trava de distância, 14/12).
+    registrar_posicao(rota, lat=float(parada.lat), lng=float(parada.lng), precisao_m=8,
+                      em=timezone.now() - timedelta(seconds=5))
     rota.refresh_from_db()
     pedido.refresh_from_db()
     return rota, parada, pedido

@@ -1,4 +1,6 @@
 """API do app do entregador (spec §6.6). Prefixo /api/v1/entregador/. Só `TokenDoEntregador`."""
+import logging
+
 from django.core.cache import cache
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
@@ -11,12 +13,15 @@ from apps.entregas.models import Parada, Rota
 from apps.entregas.regras import ERROS_DE_CODIGO_POR_MINUTO
 from apps.entregas.services.acesso import entrar_com_codigo
 from apps.entregas.services.andamento import (
-    ForaDeRota, iniciar_rota, marcar_entregue, marcar_nao_entregue, registrar_posicao,
+    ForaDeRota, Longe, iniciar_rota, marcar_entregue, marcar_nao_entregue, registrar_posicao,
 )
+from apps.entregas.services.chegada import avisar_se_chegando
 from apps.entregas.services.fluxo import RotaInvalida, reordenar_paradas
 from apps.entregas.services.ganhos import ganhos_do_entregador
 from apps.entregas.services import pelo_whatsapp
 from apps.entregas.services.grupo import registros_do_entregador
+
+logger = logging.getLogger(__name__)
 
 
 _ERROS_KEY = 'entregas:entrar:erros'
@@ -154,7 +159,13 @@ class EntregueView(_DoEntregador):
     @_acao
     def post(self, request, pk):
         parada = self.parada(request, pk)
-        marcar_entregue(parada)
+        mesmo_longe = str(request.data.get('mesmo_longe', '')).lower() in ('1', 'true', 'sim')
+        try:
+            marcar_entregue(parada, conferir_distancia=not mesmo_longe)
+        except Longe as longe:
+            # O app pergunta "Entregou mesmo assim?" e reenvia com mesmo_longe.
+            return Response({'detail': str(longe), 'codigo': 'longe', 'distancia_m': longe.distancia_m},
+                            status=409)
         return Response({'rota': self.rota_do_app(request, parada.rota_id)})
 
 
@@ -182,7 +193,12 @@ class PosicaoView(_DoEntregador):
         try:
             if rota is None:
                 raise ForaDeRota
-            registrar_posicao(rota, **dados.validated_data)
+            gravou = registrar_posicao(rota, **dados.validated_data)
         except ForaDeRota:
             return Response({'detail': 'Nenhuma rota em andamento.'}, status=409)
+        if gravou:
+            try:
+                avisar_se_chegando(rota)
+            except Exception:  # noqa: BLE001 — o aviso nunca derruba o GPS
+                logger.exception('[chegando] rota %s', rota.pk)
         return Response(status=204)
