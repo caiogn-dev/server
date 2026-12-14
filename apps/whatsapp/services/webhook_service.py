@@ -1276,7 +1276,8 @@ class WebhookService:
     # respondem sempre; figurinha/reação nem são processadas, então não podem
     # calar o texto que veio antes delas.
     # Áudio transcrito é conversa como texto: "quero uma salada" + 🎤"sem cebola" é um pedido só.
-    TIPOS_DA_RAJADA = ('text', 'audio')
+    # Foto lida também (14/12): 📷 Basic Lombo + "Quero esse" é um pedido só.
+    TIPOS_DA_RAJADA = ('text', 'audio', 'image')
     # Rajada é conversa corrida, não histórico: nada mais velho que isto entra.
     JANELA_DA_RAJADA_S = 180
 
@@ -1300,8 +1301,9 @@ class WebhookService:
             message_type__in=self.TIPOS_DA_RAJADA,
             created_at__gt=message.created_at,
         ).exclude(pk=message.pk).exclude(
-            # Áudio sem transcrição fica calado — não pode "responder por" este texto.
-            message_type=Message.MessageType.AUDIO, text_body='',
+            # Áudio sem transcrição e foto sem produto ficam calados — não podem
+            # "responder por" este texto.
+            message_type__in=[Message.MessageType.AUDIO, Message.MessageType.IMAGE], text_body='',
         ).exists()
 
     def _texto_da_rajada(self, message) -> str:
@@ -2204,6 +2206,18 @@ class WebhookService:
                 if transcricao:
                     text_body = transcricao
                     content = {message_type: {**media_data, 'transcricao': transcricao}}
+            elif message_type == 'image':
+                # O bot vê (14/12, Nair e a foto da Basic Lombo): produto do
+                # cardápio na foto vira texto e segue como mensagem escrita.
+                # Sem produto reconhecido, a foto fica como antes.
+                from apps.whatsapp.services import leitura_de_imagem
+                produtos = leitura_de_imagem.produtos_na_foto(
+                    media_bytes, media_mime_type,
+                    leitura_de_imagem.nomes_do_cardapio(getattr(event.account, 'store', None)),
+                )
+                if produtos:
+                    text_body = f"{text_body} 📷 {' ou '.join(produtos)}".strip()
+                    content = {message_type: {**media_data, 'produtos_na_foto': produtos}}
         elif message_type == 'location':
             text_body, content = self._parse_location_content(event, message_data, from_number)
         elif message_type == 'contacts':
