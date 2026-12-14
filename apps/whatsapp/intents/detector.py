@@ -69,6 +69,14 @@ class IntentType(Enum):
     FRUSTRATION = "frustration"              # Expressões de frustração → handoff automático
 
 
+#: Um pedaço de cumprimento, com letra esticada ("oiii", "bom diaa").
+_CUMPRIMENTO = (
+    r'(o+i+e*|o+l+[aá]+|e+i+|e+a+[eií]+|opa+|salve|hey|hi|hello'
+    r'|bo+m+\s+di+a+|b\.?\s?di+a+|bo+a+\s+ta+r+d+e+|bo+a+\s+no+i+t+e+'
+    r'|tudo\s+be+m+|td\s+be+m+)'
+)
+
+
 class IntentDetector:
     """
     Detecta intenção do usuário usando regex (rápido) 
@@ -79,6 +87,10 @@ class IntentDetector:
     PATTERNS = {
         IntentType.GREETING: [
             r'^(oi|ol[aá]|ola|eae|eai|bom dia|boa tarde|boa noite|salve|hey|hi|hello)[!?.\s]*$',
+            # Só cumprimento, esticado e emendado (14/12): "oii", "oie", "eiii",
+            # "bom diaa", "b dia", "oi boa tarde tudo bem?", "oii 🥰". Eram as
+            # mensagens mais comuns entre as que o robô não entendia.
+            r'^\W*' + _CUMPRIMENTO + r'(\W+' + _CUMPRIMENTO + r')*\W*$',
             r'^(tudo bem|como vai|beleza|tranquilo|e a[ií]|oi tudo bem)',
             r'^(opa|eai|eae|fala)',
         ],
