@@ -128,3 +128,28 @@ class TestarOBotNoPainelTest(APITestCase):
         ])
         self.assertEqual(r.data['source'], 'silencio')
         self.assertEqual(r.data['content'], '')
+
+    def test_catalogo_mostra_o_botao_que_o_whatsapp_desenha(self):
+        with mock.patch(
+            'apps.automation.api.views.unified_views.LLMOrchestratorService.process_message',
+            autospec=True,
+        ) as processar:
+            processar.return_value = mock.Mock(
+                content='Aqui está nosso cardápio', source=mock.Mock(value='handler'), buttons=None,
+                interactive_type='catalog_message', interactive_data={'body': 'Aqui está nosso cardápio'}, metadata={},
+            )
+            r = self._mandar('cardápio')
+        self.assertEqual(r.data['acao'], 'Ver catálogo')
+
+    def test_lista_mostra_o_rotulo_dela(self):
+        with mock.patch(
+            'apps.automation.api.views.unified_views.LLMOrchestratorService.process_message',
+            autospec=True,
+        ) as processar:
+            processar.return_value = mock.Mock(
+                content='Escolha', source=mock.Mock(value='handler'), buttons=None,
+                interactive_type='list', interactive_data={'body': 'Escolha', 'button': 'Ver categorias', 'sections': []},
+                metadata={},
+            )
+            r = self._mandar('cardápio')
+        self.assertEqual(r.data['acao'], 'Ver categorias')

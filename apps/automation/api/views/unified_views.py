@@ -143,6 +143,7 @@ class UnifiedProcessView(APIView):
                     'source': response.source.value,
                     'buttons': interativo.get('buttons') or response.buttons or [],
                     'interactive_type': response.interactive_type,
+                    'acao': _acao_do_whatsapp(response.interactive_type, interativo),
                     'enviados': enviados,
                     'metadata': response.metadata,
                 })
@@ -163,6 +164,21 @@ def _botao(valor):
     if isinstance(valor, dict) and valor.get('id'):
         return {'type': 'button_reply', 'id': str(valor['id']), 'title': str(valor.get('title', ''))}
     return None
+
+
+#: Botão que o WhatsApp desenha sozinho embaixo da mensagem (não é resposta rápida).
+_ACOES_DO_WHATSAPP = {
+    'catalog_message': 'Ver catálogo',
+    'product_list': 'Ver itens',
+    'location_request': 'Enviar localização',
+}
+
+
+def _acao_do_whatsapp(tipo, dados):
+    """O que o cliente veria de botão de catálogo/lista/localização — a tela mostra, sem tocar."""
+    if tipo == 'list':
+        return (dados or {}).get('button') or 'Ver opções'
+    return _ACOES_DO_WHATSAPP.get(tipo)
 
 
 def _passo(item):

@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from apps.stores.models import StoreProduct
+from apps.stores.services.links_da_vitrine import link_da_vitrine
 
 from .base import HandlerResult, IntentHandler
 
@@ -294,9 +295,20 @@ class MenuRequestHandler(IntentHandler):
         # banco não bate com os IDs do catálogo e vira mensagem não-selecionável.
         logger.info("[MenuRequestHandler] Enviando catalog_message oficial (fallback: %s seções)",
                     len(sections))
+        # Dono, 14/12: catálogo aqui E o site — quem ainda está escolhendo vai
+        # pelo site; quem está decidido pede aqui. Quem já está montando o
+        # pedido aqui ("adicionar mais") recebe só o catálogo.
+        if (intent_data or {}).get('reply_id') == 'add_more_items':
+            corpo = "Aqui está nosso cardápio 😋\nToque em *Ver catálogo* pra escolher e montar seu pedido"
+        else:
+            corpo = (
+                "Aqui está nosso cardápio 😋\n"
+                "Toque em *Ver catálogo* pra pedir por aqui\n"
+                f"Ou pelo site: {link_da_vitrine(self.store)}\n"
+                "Qualquer dúvida estou à disposição 🫶"
+            )
         return HandlerResult.catalog_message(
-            body=f"📋 *Cardápio - {self.store.name}*\n\n"
-                 "Toque em *Ver catálogo* para escolher seus produtos e montar o carrinho. 🛒",
+            body=corpo,
             footer=drink_footer or "Adicione quantos itens quiser!",
             fallback_sections=sections,
         )
