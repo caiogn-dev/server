@@ -49,7 +49,7 @@ def casar_produto(store, texto: str):
     """Produto ativo desta loja cujo nome (ou apelido) aparece no texto."""
     from apps.stores.models import StoreProduct
 
-    alvo = normalizar(texto)
+    alvo = _sem_nome_da_loja(normalizar(texto), store)
     if not alvo:
         return None
     candidatos = [p for p in StoreProduct.disponiveis(store) if _casa_objeto(alvo, p)]
@@ -59,7 +59,7 @@ def casar_produto(store, texto: str):
 def casar_combo(store, texto: str):
     from apps.stores.models import StoreCombo
 
-    alvo = normalizar(texto)
+    alvo = _sem_nome_da_loja(normalizar(texto), store)
     if not alvo:
         return None
     candidatos = [
@@ -260,6 +260,21 @@ def candidatos_de_produto(store, texto: str, limite: int = 4) -> list:
     return [o for o, _ in candidatos_pontuados(store, texto)[:limite]]
 
 
+def _sem_nome_da_loja(alvo: str, store) -> str:
+    """O nome da loja não é produto (14/12).
+
+    Izabel: "Ola! Quero fazer um pedido na Cê Saladas." — o "Saladas" do nome
+    casou com o combo "Monte sua Salada" e o robô mandou o cartão dele, fora de
+    contexto. Tira o nome da loja (com ou sem espaço: "cesaladas") antes de
+    comparar; o resto da frase continua valendo ("basic lombo da cê saladas").
+    """
+    nome = normalizar(getattr(store, 'name', '') or '')
+    if not alvo or not nome:
+        return alvo
+    padrao = r'\b' + r'\s*'.join(re.escape(p) for p in nome.split()) + r'\b'
+    return ' '.join(re.sub(padrao, ' ', alvo).split())
+
+
 def candidatos_pontuados(store, texto: str) -> list:
     """[(produto ou combo, pontos)] do melhor ao pior — os pontos decidem empate.
 
@@ -269,7 +284,7 @@ def candidatos_pontuados(store, texto: str) -> list:
     """
     from apps.stores.models import StoreCombo, StoreProduct
 
-    alvo = normalizar(texto)
+    alvo = _sem_nome_da_loja(normalizar(texto), store)
     if not store or not alvo:
         return []
     # Produtos E combos. Varrer só StoreProduct fazia "Quero salada" voltar

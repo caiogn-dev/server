@@ -151,7 +151,26 @@ class CreateOrderHandler(IntentHandler):
         context = session_manager.get_context()
         context.start_order_flow()
         from .catalog import MenuRequestHandler
-        return MenuRequestHandler(self.account, self.conversation, self.company_profile).handle({})
+        resultado = MenuRequestHandler(self.account, self.conversation, self.company_profile).handle({})
+        # Izabel, 14/12: "Ola! Quero fazer um pedido…" — quem chega dizendo oi
+        # recebe o oi de volta, pelo nome, antes do cardápio.
+        if _comeca_com_cumprimento((intent_data or {}).get('original_message', '')):
+            from apps.whatsapp.intents.jeito_do_dono import saudacao
+            oi = f"{saudacao(self.get_customer_name())} 😊\n"
+            if resultado.interactive_data.get('body'):
+                resultado.interactive_data['body'] = oi + resultado.interactive_data['body']
+            elif resultado.response_text:
+                resultado.response_text = oi + resultado.response_text
+        return resultado
+
+
+def _comeca_com_cumprimento(texto: str) -> bool:
+    import unicodedata
+
+    from apps.whatsapp.intents.detector import _CUMPRIMENTO
+    texto = unicodedata.normalize('NFKD', (texto or '').lower())
+    texto = ''.join(c for c in texto if not unicodedata.combining(c))
+    return bool(re.match(r'^\W*' + _CUMPRIMENTO + r'\b', texto))
 
 
 class QuickOrderHandler(IntentHandler):

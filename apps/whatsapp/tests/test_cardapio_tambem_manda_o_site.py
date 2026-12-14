@@ -39,3 +39,28 @@ class CardapioTambemMandaOSiteTest(_Base):
 
         self.assertEqual(result.interactive_type, 'catalog_message')
         self.assertNotIn(link_da_vitrine(self.store), result.interactive_data['body'])
+
+
+class QueroFazerUmPedidoCumprimentaTest(_Base):
+    """Izabel, 14/12: "Ola! Quero fazer um pedido na Cê Saladas." — quem chega
+    dizendo oi recebe o oi de volta, pelo nome, antes do cardápio."""
+
+    def _pedir(self, texto):
+        from apps.whatsapp.intents.handlers.order import CreateOrderHandler
+        self.conversation.contact_name = 'Izabel Reis'
+        self.conversation.save(update_fields=['contact_name'])
+        return CreateOrderHandler(self.account, self.conversation, self.profile).handle(
+            {'intent': IntentType.CREATE_ORDER, 'original_message': texto},
+        )
+
+    def test_oi_mais_pedido_cumprimenta_pelo_nome_e_abre_o_cardapio(self):
+        result = self._pedir('Ola! Quero fazer um pedido na Cê Saladas.')
+
+        self.assertEqual(result.interactive_type, 'catalog_message')
+        corpo = result.interactive_data['body']
+        self.assertTrue(corpo.startswith('Oii Izabel, '), corpo)
+        self.assertIn(link_da_vitrine(self.store), corpo)
+
+    def test_pedido_sem_oi_vai_direto_ao_cardapio(self):
+        corpo = self._pedir('quero fazer um pedido').interactive_data['body']
+        self.assertTrue(corpo.startswith('Aqui está nosso cardápio'), corpo)

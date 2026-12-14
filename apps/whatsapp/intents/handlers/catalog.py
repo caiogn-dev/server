@@ -4,6 +4,8 @@ from typing import Any, Dict, Optional
 from apps.stores.models import StoreProduct
 from apps.stores.services.links_da_vitrine import link_da_vitrine
 
+from apps.whatsapp.formatacao import moeda
+
 from .base import HandlerResult, IntentHandler
 
 logger = logging.getLogger(__name__)
@@ -141,21 +143,21 @@ class ProductMentionHandler(IntentHandler):
                     session.update_context('pending_product_at', _tz.now().isoformat())
                 except Exception as exc:
                     logger.warning('[ProductMentionHandler] session context save failed: %s', exc)
-                body = f"🥗 *{p.name}*\n💰 R$ {p.preco_vigente()}"
+                # Jeito do dono (14/12): frase de gente, preço com vírgula —
+                # o cartão "🥗 *X* 💰 R$ 9.99" saía cru e fora de contexto.
+                body = f"*{p.name}* sai por *{moeda(p.preco_vigente())}* 😋"
                 if getattr(p, 'description', ''):
-                    body += f"\n\n_{p.description[:120]}_"
+                    body += f"\n{p.description[:120]}"
+                body += "\nQuer que eu coloque no seu pedido?"
                 return HandlerResult.buttons(
                     body=body,
                     buttons=[
-                        {'id': f'add_{p.id}_1', 'title': '🛒 Adicionar ao pedido'},
-                        {'id': 'view_menu', 'title': '📋 Ver Cardápio'},
+                        {'id': f'add_{p.id}_1', 'title': '🛒 Quero esse'},
+                        {'id': 'view_menu', 'title': '📋 Cardápio'},
                     ],
                 )
-            product_list = "\n".join([f"{i+1}. {p.name} - R$ {p.preco_vigente()}" for i, p in enumerate(matched_products[:10])])
-            return HandlerResult.text(
-                f"🍝 *{search_term.title()}* - Temos esses:\n\n{product_list}\n\n"
-                f"Qual você quer? Digite o número ou o nome! 👇"
-            )
+            product_list = "\n".join([f"{i+1}. {p.name} — {moeda(p.preco_vigente())}" for i, p in enumerate(matched_products[:10])])
+            return HandlerResult.text(f"Temos estes 😋\n{product_list}\nQual você quer?")
         keyword_products = []
         for product in all_products:
             product_words = product.name.lower().split()
@@ -164,12 +166,9 @@ class ProductMentionHandler(IntentHandler):
                 if search_term == first_word or first_word in search_term:
                     keyword_products.append(product)
         if keyword_products:
-            product_list = "\n".join([f"{i+1}. {p.name} - R$ {p.preco_vigente()}" for i, p in enumerate(keyword_products[:10])])
-            return HandlerResult.text(
-                f"🍝 *{search_term.title()}* - Temos esses:\n\n{product_list}\n\n"
-                f"Qual você quer? Digite o número ou o nome! 👇"
-            )
-        intro = f"😕 Não encontrei *{search_term.title()}* no cardápio.\n\nMas temos:"
+            product_list = "\n".join([f"{i+1}. {p.name} — {moeda(p.preco_vigente())}" for i, p in enumerate(keyword_products[:10])])
+            return HandlerResult.text(f"Temos estes 😋\n{product_list}\nQual você quer?")
+        intro = "Não achei esse no cardápio 😔 Olha o que temos:"
         return HandlerResult.text(_build_price_list_text(self.store, intro))
 
 
@@ -198,10 +197,10 @@ class ProductMentionHandler(IntentHandler):
             if estado is None:
                 # Combo sem escolha: cai no fluxo normal de adicionar.
                 return HandlerResult.buttons(
-                    body=f"🥗 *{combo.name}*\n💰 R$ {combo.price}",
+                    body=f"*{combo.name}* sai por *{moeda(combo.price)}* 😋\nQuer que eu coloque no seu pedido?",
                     buttons=[
-                        {'id': f'add_combo_{combo.id}_1', 'title': '🛒 Adicionar ao pedido'},
-                        {'id': 'view_menu', 'title': '📋 Ver Cardápio'},
+                        {'id': f'add_combo_{combo.id}_1', 'title': '🛒 Quero esse'},
+                        {'id': 'view_menu', 'title': '📋 Cardápio'},
                     ],
                 )
 
