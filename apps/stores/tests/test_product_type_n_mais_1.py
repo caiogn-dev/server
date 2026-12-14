@@ -31,6 +31,10 @@ class ProductTypeQueryCountTest(APITestCase):
         self.client.force_authenticate(self.owner)
 
     def _count(self, url):
+        # Aquecimento: a 1ª requisição de cada cenário faz consultas de cache
+        # (dono/loja/permissão) que não dependem do nº de tipos. Sem isso a
+        # comparação dava 5 != 4 e 4 != 3 sem N+1 nenhum (triagem 12/12).
+        self.client.get(url)
         with CaptureQueriesContext(connection) as ctx:
             r = self.client.get(url)
         self.assertEqual(r.status_code, 200, r.content)
