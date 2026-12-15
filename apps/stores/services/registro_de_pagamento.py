@@ -124,6 +124,13 @@ def registrar_pagamento(pedido_id, usuario, metodo, valor=None, chave_idempotenc
                 'registrado_em': agora.isoformat(),
                 'observacao': (observacao or '').strip()[:500],
                 'chave': chave,
+                # Como o pedido estava: é o que `desfazer_pagamento` devolve
+                # quando o lançamento sai e não sobra cobrança que diga o resto.
+                'antes': {
+                    'payment_status': pedido.payment_status,
+                    'payment_method': pedido.payment_method or '',
+                    'paid_at': paid_at_antes.isoformat() if paid_at_antes else None,
+                },
             }},
         )
         # save() dispara `_sync_with_order`, que marca `paid` já na primeira
@@ -164,3 +171,87 @@ def registrar_pagamento(pedido_id, usuario, metodo, valor=None, chave_idempotenc
             pedido = _saldo(pedido.pk)
 
     return ResultadoDoRegistro(pedido, cobranca, criado=True, quitou=quitou)
+
+
+@dataclass
+class ResultadoDoDesfazer:
+    pedido: StoreOrder
+    cobranca: StorePayment
+
+
+def desfazer_pagamento(pedido_id, cobranca_id, usuario, motivo=''):
+    """Tira um pagamento LANÇADO À MÃO e devolve o pedido à verdade das cobranças.
+
+    Existe por causa do CE-2612151525 (Cê, 15/12): o atendente lançou "débito"
+    33 s antes de o Mercado Pago aprovar o link no crédito, e o pedido ficou
+    com dois "Recebido" — o dinheiro entrou uma vez, o relatório contou duas.
+
+    Nada é apagado: a cobrança vira `cancelled` (o relatório só soma
+    `completed`) e o registro ganha `desfeito` com quem, quando e por quê.
+
+    O pedido é refeito a partir do que SOBROU:
+    - sobrou o total → segue `paid`, com o `paid_at` da cobrança que ficou;
+    - já estava `paid` antes do lançamento → segue `paid` (estava no
+      faturamento antes de alguém lançar; mesma regra do `registrar`);
+    - sobrou parte → `processing`; nada → `pending`.
+    E a forma de pagamento, quando era a do lançamento, passa a ser a de quem
+    pagou de fato — ou a de antes do lançamento. A gaveta conta
+    `payment_method='cash'` do pedido: deixar 'cash' cobraria do caixa um
+    dinheiro que não entrou.
+
+    `StorePayment.DoesNotExist` quando a cobrança não é deste pedido.
+    """
+    with transaction.atomic():
+        pedido = StoreOrder.objects.select_for_update().get(pk=pedido_id)
+        cobranca = StorePayment.objects.select_for_update().get(pk=cobranca_id, order_id=pedido.pk)
+
+        registro = (cobranca.metadata or {}).get('registro_manual')
+        if not isinstance(registro, dict):
+            raise RegistroRecusado(
+                'nao_e_lancamento_manual',
+                'Só pagamento lançado à mão se desfaz aqui. O do Mercado Pago volta por estorno.',
+            )
+        if registro.get('desfeito') or cobranca.status != StorePayment.PaymentStatus.COMPLETED:
+            raise RegistroRecusado('ja_desfeito', 'Este lançamento já foi desfeito.')
+
+        agora = timezone.now()
+        metadata = dict(cobranca.metadata)
+        metadata['registro_manual'] = {**registro, 'desfeito': {
+            'user_id': str(usuario.id) if usuario and usuario.is_authenticated else '',
+            'usuario': getattr(usuario, 'username', '') or '',
+            'em': agora.isoformat(),
+            'motivo': (motivo or '').strip()[:500],
+        }}
+        # update(), não save(): o save() dispara `_sync_with_order`, que
+        # regravaria o pedido com o que leu antes desta decisão.
+        StorePayment.objects.filter(pk=cobranca.pk).update(
+            status=StorePayment.PaymentStatus.CANCELLED, metadata=metadata, updated_at=agora,
+        )
+
+        restantes = list(pedido.payments.filter(status=StorePayment.PaymentStatus.COMPLETED))
+        recebido = sum((c.amount for c in restantes), Decimal('0'))
+        antes = registro.get('antes') if isinstance(registro.get('antes'), dict) else {}
+
+        if restantes and recebido >= (pedido.total or Decimal('0')):
+            pedido.payment_status = StoreOrder.PaymentStatus.PAID
+            pedido.paid_at = min(c.paid_at or c.created_at for c in restantes)
+        elif antes.get('payment_status') == StoreOrder.PaymentStatus.PAID:
+            # `registrar` não mexe no `paid_at` de pedido já pago: o atual é o de antes.
+            pedido.payment_status = StoreOrder.PaymentStatus.PAID
+        elif recebido > 0:
+            pedido.payment_status = StoreOrder.PaymentStatus.PROCESSING
+            pedido.paid_at = None
+        else:
+            pedido.payment_status = StoreOrder.PaymentStatus.PENDING
+            pedido.paid_at = None
+
+        if pedido.payment_method == cobranca.payment_method:
+            if restantes:
+                quem_pagou = max(restantes, key=lambda c: (c.amount, c.paid_at or c.created_at))
+                pedido.payment_method = quem_pagou.payment_method
+            elif 'payment_method' in antes:
+                pedido.payment_method = antes['payment_method']
+
+        pedido.save(update_fields=['payment_status', 'paid_at', 'payment_method', 'updated_at'])
+
+    return ResultadoDoDesfazer(_saldo(pedido.pk), StorePayment.objects.get(pk=cobranca.pk))

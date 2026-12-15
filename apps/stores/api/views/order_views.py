@@ -887,6 +887,54 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED if resultado.criado else status.HTTP_200_OK,
         )
 
+    @action(detail=True, methods=['post'], url_path='desfazer-pagamento')
+    def desfazer_pagamento(self, request, pk=None, **kwargs):
+        """Desfaz um pagamento LANÇADO À MÃO (o `registrar-pagamento`).
+
+        Body: `payment_id` (a cobrança) e `motivo` opcional. A cobrança vira
+        `cancelled` com o rastro de quem desfez; o pedido volta ao que as
+        cobranças restantes dizem. Cobrança do gateway → 400
+        `nao_e_lancamento_manual`. Ver `registro_de_pagamento.desfazer_pagamento`.
+        """
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from apps.stores.models import StorePayment
+        from apps.stores.services.registro_de_pagamento import (
+            RegistroRecusado, desfazer_pagamento,
+        )
+
+        order = self.get_object()  # escopo de loja/permissão
+        payment_id = str(request.data.get('payment_id') or '').strip()
+        if not payment_id:
+            return Response({'error': 'Informe o pagamento.', 'code': 'sem_pagamento'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        try:
+            resultado = desfazer_pagamento(
+                order.pk, payment_id, request.user,
+                motivo=request.data.get('motivo') or '',
+            )
+        except (StorePayment.DoesNotExist, DjangoValidationError, ValueError):
+            return Response({'error': 'Pagamento não encontrado neste pedido.', 'code': 'nao_encontrado'},
+                            status=status.HTTP_404_NOT_FOUND)
+        except RegistroRecusado as exc:
+            return Response({'error': exc.mensagem, 'code': exc.code},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+        pedido, cobranca = resultado.pedido, resultado.cobranca
+        logger.info(
+            'Pagamento manual de %s (%s) DESFEITO no pedido %s por %s',
+            cobranca.amount, cobranca.payment_method, pedido.order_number, request.user.pk,
+        )
+        self._notify_order_update(pedido, 'order.updated')
+        return Response({
+            'order': StoreOrderSerializer(pedido).data,
+            'payment': {
+                'id': str(cobranca.id),
+                'amount': str(cobranca.amount),
+                'payment_method': cobranca.payment_method,
+                'status': cobranca.status,
+            },
+        })
+
     @action(detail=True, methods=['post'], url_path='recalcular-fidelidade')
     def recalcular_fidelidade(self, request, pk=None, **kwargs):
         """Recalcula os selos deste pedido pelas regras atuais da loja.

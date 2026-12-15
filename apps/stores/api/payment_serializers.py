@@ -185,6 +185,9 @@ class StorePaymentListSerializer(serializers.ModelSerializer):
     # Cobrança avulsa não tem pedido para se identificar: o link, o rótulo e o
     # pagador SÃO a identidade dela. Sem isso a tela lista valores anônimos.
     description = serializers.SerializerMethodField()
+    # Pagamento lançado à mão (registrar-pagamento): o painel só oferece
+    # "Desfazer" nesta linha. Cobrança do gateway → null.
+    lancamento_manual = serializers.SerializerMethodField()
 
     class Meta:
         model = StorePayment
@@ -193,10 +196,24 @@ class StorePaymentListSerializer(serializers.ModelSerializer):
             'status', 'status_display', 'payment_method', 'payment_method_display',
             'amount', 'currency', 'paid_at', 'created_at',
             'payment_url', 'payer_name', 'payer_email', 'expires_at', 'description',
+            'lancamento_manual',
         ]
 
     def get_description(self, obj):
         return (obj.metadata or {}).get('description') or ''
+
+    def get_lancamento_manual(self, obj):
+        registro = (obj.metadata or {}).get('registro_manual')
+        if not isinstance(registro, dict):
+            return None
+        desfeito = registro.get('desfeito') if isinstance(registro.get('desfeito'), dict) else {}
+        return {
+            'usuario': registro.get('usuario') or '',
+            'registrado_em': registro.get('registrado_em'),
+            'observacao': registro.get('observacao') or '',
+            'desfeito_em': desfeito.get('em'),
+            'desfeito_por': desfeito.get('usuario') or None,
+        }
 
 
 class CreatePaymentSerializer(serializers.Serializer):
