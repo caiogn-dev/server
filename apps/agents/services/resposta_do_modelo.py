@@ -80,6 +80,58 @@ def texto_degenerado(texto: str) -> bool:
     )
 
 
+#: Hosts que o SISTEMA manda (medido nas mensagens enviadas de 60 dias, 15/12):
+#: cardápio, mapas, pagamento, vale e WhatsApp. Vale o host e os subdomínios.
+#: Domínio próprio / site cadastrado das lojas entra pelo banco.
+_HOSTS_DO_SISTEMA = frozenset({
+    'cardapidex.com.br', 'pastita.com.br',
+    'google.com', 'google.com.br', 'goo.gl', 'g.page',
+    'mercadopago.com.br', 'mercadopago.com', 'mpago.la', 'mpago.li',
+    'volus.com', 'wa.me',
+})
+_LINK = re.compile(r'(?:https?://|\bwww\.)[^\s<>"\'()\[\]{}]+', re.IGNORECASE)
+_HOST = re.compile(r'^(?:https?://)?([^/:?#]+)', re.IGNORECASE)
+
+
+def _do_dominio(host: str, dominios) -> bool:
+    return any(host == d or host.endswith('.' + d) for d in dominios)
+
+
+def _hosts_das_lojas() -> set:
+    """Domínio próprio e site cadastrado de cada loja (www tirado)."""
+    from apps.stores.models import Store
+
+    hosts = set()
+    for dominio, site in Store.objects.values_list('custom_domain', 'website_url'):
+        for bruto in (dominio, site):
+            achado = _HOST.match((bruto or '').strip())
+            host = (achado.group(1) if achado else '').lower().strip('.')
+            if host.startswith('www.'):
+                host = host[4:]
+            if host:
+                hosts.add(host)
+    return hosts
+
+
+def links_fora_da_lista(texto: str) -> list:
+    """Links do texto que o sistema não manda — candidatos a inventados.
+
+    O banco só é consultado quando aparece host fora da lista fixa: resposta
+    com o link do cardápio (quase todas) não custa consulta.
+    """
+    suspeitos = []
+    for bruto in _LINK.findall(texto or ''):
+        link = bruto.rstrip('.,;:!?*_~')
+        achado = _HOST.match(link)
+        host = (achado.group(1) if achado else '').lower().strip('.')
+        if host and not _do_dominio(host, _HOSTS_DO_SISTEMA):
+            suspeitos.append((link, host))
+    if not suspeitos:
+        return []
+    das_lojas = _hosts_das_lojas()
+    return [link for link, host in suspeitos if not _do_dominio(host, das_lojas)]
+
+
 def texto_para_o_cliente(texto, finish_reason) -> str:
     """Devolve o texto limpo, ou levanta RespostaDoModeloInvalida."""
     bruto = texto if isinstance(texto, str) else str(texto or '')
@@ -98,4 +150,8 @@ def texto_para_o_cliente(texto, finish_reason) -> str:
         raise RespostaDoModeloInvalida('raciocinio_no_texto', bruto)
     if texto_degenerado(limpo):
         raise RespostaDoModeloInvalida('texto_degenerado', bruto)
+    # 15/12: "https://lecard.app/ce-saladas/plano-mensal" — o modelo inventou o
+    # endereço. Link que o sistema não gera não sai; a conversa vai ao atendente.
+    if links_fora_da_lista(limpo):
+        raise RespostaDoModeloInvalida('link_fora_da_lista', bruto)
     return limpo

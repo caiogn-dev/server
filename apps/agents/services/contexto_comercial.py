@@ -142,7 +142,13 @@ def formas_de_pagamento(store) -> str:
         partes.append(vale)
     if not partes:
         return ''
-    return "• Aceitamos: " + "; ".join(partes) + "."
+    # 15/12: o Yuri pediu LeCard (fora da lista) e o robô prometeu "o link do
+    # lecard" — e inventou um. Bandeira fora da lista é "ainda não aceitamos".
+    return (
+        "• Aceitamos: " + "; ".join(partes) + ".\n"
+        "• Forma ou bandeira que não está nesta lista: diga que ainda não aceitamos. "
+        "Não prometa link, prazo nem exceção."
+    )
 
 
 def fidelidade(store) -> str:
@@ -166,13 +172,82 @@ def fidelidade(store) -> str:
                 onde = ''
         linhas.append(f"• Fidelidade: a cada {exigidas} {rotulo}{onde}, 1 grátis. O cliente vê os carimbos no site.")
     # "Teste do dono: paga R$ 1 e recebe R$ 2" foi anunciado em prod (28/09).
+    # E pacote `oculto` saiu do site por decisão do dono: em 15/12 o robô
+    # ofereceu ao Yuri os seis pacotes escondidos da Cê, com preço e tudo.
     tiers = [
         t for t in (meta.get('carteira_tiers') or [])
-        if isinstance(t, dict) and t.get('nome') and 'teste' not in str(t.get('nome')).lower()
+        if isinstance(t, dict) and t.get('nome') and not t.get('oculto')
+        and 'teste' not in str(t.get('nome')).lower()
     ]
     if tiers:
         pacotes = "; ".join(f"{t['nome']}: paga {_reais(t.get('paga'))} e recebe {_reais(t.get('credito'))}" for t in tiers)
         linhas.append(f"• Carteira pré-paga (crédito com bônus): {pacotes}.")
+    return "\n".join(linhas)
+
+
+def _preco_da_faixa(faixa: dict, tamanho_id: str):
+    """Menor preço por salada da faixa neste tamanho (acréscimo de sabor sobe)."""
+    por_tamanho = faixa.get('precos_por_tamanho')
+    if isinstance(por_tamanho, dict):
+        return por_tamanho.get(tamanho_id)
+    precos = faixa.get('precos')
+    if isinstance(precos, dict) and precos:
+        try:
+            return min((Decimal(str(v)) for v in precos.values()), default=None)
+        except Exception:
+            return None
+    return None
+
+
+def planos_de_salada(store) -> str:
+    """O plano que está À VENDA em /assinar — o robô não sabia que existia.
+
+    15/12: o Yuri pediu "o plano" e o robô só conhecia a carteira escondida.
+    Lê a mesma config do site (`PlanoDeSaladas.config`): tamanho/faixa oculto
+    não aparece, plano desligado não aparece.
+    """
+    from apps.stores.services.links_da_vitrine import link_da_vitrine
+    from apps.stores.services.plano_de_saladas import PlanoDeSaladas
+
+    cfg = PlanoDeSaladas.config(store)
+    if not cfg['ativo'] or not cfg['tamanhos'] or not cfg['faixas']:
+        return ''
+    linhas = [
+        "• O cliente compra as saladas adiantado e vai pedindo quando quiser. "
+        f"Assina SÓ por este link: {link_da_vitrine(store, 'assinar')}"
+    ]
+    for tamanho in cfg['tamanhos']:
+        saladas = int(tamanho.get('saladas') or 0)
+        bonus = int(tamanho.get('bonus') or 0)
+        partes = [f"{saladas} saladas" + (f" + {bonus} de presente" if bonus else '')]
+        if tamanho.get('entregas'):
+            partes.append(f"{tamanho['entregas']} entregas grátis")
+        if tamanho.get('dias'):
+            partes.append(f"vale {tamanho['dias']} dias")
+        precos = []
+        for faixa in cfg['faixas']:
+            preco = _preco_da_faixa(faixa, tamanho['id'])
+            if preco:
+                precos.append(f"{faixa.get('nome') or faixa['id']} a partir de {_reais(preco)} a salada")
+        linha = f"• {tamanho.get('nome') or tamanho['id']}: {', '.join(partes)}"
+        if precos:
+            linha += " — " + "; ".join(precos)
+        linhas.append(linha + ".")
+    maquininha = cfg.get('maquininha')
+    if maquininha:
+        formas = ['cartão'] if maquininha.get('cartao') else []
+        if maquininha.get('vales'):
+            formas.append('vale ' + ', '.join(maquininha['vales']))
+        linhas.append(
+            "• Pagamento do plano: PIX no site, ou na maquininha na entrega ("
+            + "; ".join(formas) + ")."
+        )
+    else:
+        linhas.append("• Pagamento do plano: só PIX, no próprio site (vale e cartão não entram no plano).")
+    linhas.append(
+        "• O valor exato depende dos sabores e sai no site. Não invente plano, preço nem link: "
+        "o único link de plano é o de cima."
+    )
     return "\n".join(linhas)
 
 
@@ -190,4 +265,7 @@ def contexto_comercial(store, agora) -> str:
     fid = fidelidade(store)
     if fid:
         blocos.append(("FIDELIDADE E CRÉDITOS", fid))
+    planos = planos_de_salada(store)
+    if planos:
+        blocos.append(("PLANOS DE SALADA", planos))
     return "\n\n".join(f"{titulo}:\n{texto}" for titulo, texto in blocos if texto)

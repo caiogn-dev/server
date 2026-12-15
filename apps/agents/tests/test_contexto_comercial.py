@@ -19,6 +19,7 @@ from apps.agents.services.contexto_comercial import (
     contexto_comercial,
     fidelidade,
     formas_de_pagamento,
+    planos_de_salada,
     promocoes,
 )
 from apps.stores.models import StoreCategory
@@ -158,3 +159,96 @@ class TestEntregaPagamentoFidelidade:
         assert 'PROMOÇÃO DE HOJE' in texto
         assert 'ABERTA' in texto and 'Sábado: FECHADO' in texto
         assert 'PAGAMENTO' in texto
+
+
+# 15/12, Cê Saladas, conversa do Yuri: pediu "o plano" pagando com LeCard. O
+# robô listou seis pacotes de carteira pré-paga que o dono ESCONDEU (todos
+# `oculto: true`), não sabia dos Combos 5/10/15 que estão à venda em /assinar e
+# inventou "https://lecard.app/ce-saladas/plano-mensal".
+
+_PLANOS_DA_CE = {
+    'ativo': True,
+    'tamanhos': [
+        {'id': 'mensal', 'nome': 'Combo 15', 'saladas': 15, 'bonus': 1, 'entregas': 10, 'dias': 30},
+        {'id': 'quinzenal', 'nome': 'Combo 10', 'saladas': 10, 'entregas': 5, 'dias': 15},
+        {'id': 'teste', 'nome': 'Teste R$ 1', 'saladas': 1, 'oculto': True},
+    ],
+    'faixas': [
+        {'id': 'classico', 'nome': 'Monte o seu',
+         'precos_por_tamanho': {'mensal': '31.90', 'quinzenal': '33.90'}},
+        {'id': 'all', 'nome': 'ALL Inclusive',
+         'precos_por_tamanho': {'mensal': '41.90', 'quinzenal': '43.90'}},
+    ],
+}
+
+
+@pytest.mark.django_db
+class TestPlanosECarteiraDoYuri:
+    def test_carteira_escondida_pelo_dono_nao_vai_para_o_robo(self):
+        store = make_store()
+        store.metadata = {'carteira_tiers': [
+            {'nome': 'Mensal', 'paga': '508.50', 'credito': '599.85', 'oculto': True},
+            {'nome': 'Leve', 'paga': '139.00', 'credito': '152.00'},
+        ]}
+        store.save()
+        texto = fidelidade(store)
+        assert 'Leve' in texto
+        assert 'Mensal' not in texto and '508' not in texto
+
+    def test_carteira_toda_escondida_some_do_contexto(self):
+        store = make_store()
+        store.metadata = {'carteira_tiers': [
+            {'nome': 'Mensal', 'paga': '508.50', 'credito': '599.85', 'oculto': True},
+        ]}
+        store.save()
+        assert 'Carteira' not in contexto_comercial(store, SEGUNDA)
+
+    def test_plano_de_saladas_entra_com_combos_precos_e_o_link_de_assinar(self):
+        store = make_store()
+        store.metadata = {'planos_de_saladas': _PLANOS_DA_CE}
+        store.save()
+        texto = planos_de_salada(store)
+        assert f'/{store.slug}/assinar' in texto
+        assert 'Combo 15' in texto and '15 saladas' in texto and '1 de presente' in texto
+        assert '10 entregas grátis' in texto and '30 dias' in texto
+        assert 'Monte o seu' in texto and 'R$ 31,90' in texto
+        assert 'ALL Inclusive' in texto and 'R$ 41,90' in texto
+        assert 'Combo 10' in texto and 'R$ 33,90' in texto
+        assert 'Teste' not in texto  # oculto: só na prévia do dono
+
+    def test_plano_sem_maquininha_diz_que_e_so_pix_no_site(self):
+        store = make_store()
+        store.metadata = {'planos_de_saladas': _PLANOS_DA_CE}
+        store.save()
+        texto = planos_de_salada(store)
+        assert 'só PIX' in texto
+        assert 'não invente' in texto.lower()
+
+    def test_plano_com_maquininha_lista_as_bandeiras_da_loja(self):
+        store = make_store()
+        store.metadata = {'planos_de_saladas': {
+            **_PLANOS_DA_CE, 'maquininha': {'cartao': True, 'vales': ['Alelo', 'LeCard']},
+        }}
+        store.save()
+        texto = planos_de_salada(store)
+        assert 'maquininha' in texto and 'LeCard' in texto and 'Alelo' in texto
+
+    def test_plano_desligado_nao_aparece(self):
+        store = make_store()
+        store.metadata = {'planos_de_saladas': {**_PLANOS_DA_CE, 'ativo': False}}
+        store.save()
+        assert planos_de_salada(store) == ''
+        assert 'PLANO' not in contexto_comercial(store, SEGUNDA)
+
+    def test_contexto_leva_o_bloco_de_planos(self):
+        store = make_store()
+        store.metadata = {'planos_de_saladas': _PLANOS_DA_CE}
+        store.save()
+        texto = contexto_comercial(store, SEGUNDA)
+        assert 'PLANOS DE SALADA' in texto and '/assinar' in texto
+
+    def test_bandeira_fora_da_lista_o_robo_diz_que_nao_aceita(self):
+        store = make_store()
+        texto = formas_de_pagamento(store)
+        assert 'não está nesta lista' in texto
+        assert 'não prometa' in texto.lower()
