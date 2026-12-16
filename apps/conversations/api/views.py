@@ -3,7 +3,8 @@ Conversation API views.
 """
 import logging
 from django.utils import timezone
-from django.db.models import F, Q
+from django.db.models import Case, CharField, Exists, F, Func, IntegerField, OuterRef, Q, Value, When
+from django.db.models.functions import Lower
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
@@ -45,6 +46,59 @@ def _search_token_variants(token):
     if lower == 'áudio':
         variants.add('audio')
     return variants
+
+
+# Mesmo tamanho nas duas pontas: o `translate` do Postgres troca letra por letra.
+_ACENTOS = 'áàâãäéèêëíìîïóòôõöúùûüçñ'
+_SEM_ACENTO = 'aaaaaeeeeiiiiooooouuuucn'
+_TIRA_ACENTO = str.maketrans(_ACENTOS, _SEM_ACENTO)
+
+
+def _sem_acento(texto):
+    return texto.lower().translate(_TIRA_ACENTO)
+
+
+def _sem_acento_no_banco(campo):
+    """`translate(lower(campo))`: casa "joao" com "João" sem a extensão unaccent."""
+    return Func(Lower(campo), Value(_ACENTOS), Value(_SEM_ACENTO), function='translate',
+                output_field=CharField())
+
+
+def _buscar_conversas(queryset, search):
+    """Cada palavra tem que casar o nome/telefone OU o texto de alguma mensagem.
+
+    Quem casou pelo NOME vem primeiro. A busca também acha o texto das
+    mensagens, e a lista ia só por última mensagem: buscando "ana", quem escreveu
+    "semana" ou "banana" ontem empurrava as Anas para fora da primeira página
+    (16/12, Cê: 238 resultados, 33 Anas, 26 delas fora da página).
+
+    Mensagem por EXISTS e não JOIN: o JOIN repetia a conversa uma vez por
+    mensagem casada (exigia distinct) e, com duas palavras, cruzava as mensagens
+    entre si.
+    """
+    from apps.whatsapp.models import Message
+
+    queryset = queryset.annotate(_nome_da_busca=_sem_acento_no_banco('contact_name'))
+    casou_o_nome = Q()
+    for token in search.split():
+        no_nome = (
+            Q(_nome_da_busca__contains=_sem_acento(token))
+            | Q(phone_number__icontains=token)
+            | Q(wa_id__icontains=token)
+        )
+        no_texto = Q()
+        for variant in _search_token_variants(token):
+            no_texto |= Q(text_body__icontains=variant)
+        numa_mensagem = Exists(Message.objects.filter(no_texto, conversation=OuterRef('pk')))
+        queryset = queryset.filter(no_nome | Q(numa_mensagem))
+        casou_o_nome &= no_nome
+    return queryset.annotate(
+        _casou_o_nome=Case(When(casou_o_nome, then=Value(1)), default=Value(0), output_field=IntegerField()),
+    ).order_by(
+        '-_casou_o_nome',
+        F('last_message_at').desc(nulls_last=True),
+        '-created_at',
+    )
 
 
 def _accessible_conversations(user, store=None):
@@ -172,17 +226,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
         )
         search = (self.request.query_params.get('search') or '').strip()
         if search:
-            for token in search.split():
-                token_query = Q()
-                for variant in _search_token_variants(token):
-                    token_query |= (
-                        Q(contact_name__icontains=variant) |
-                        Q(phone_number__icontains=variant) |
-                        Q(wa_id__icontains=variant) |
-                        Q(messages__text_body__icontains=variant)
-                    )
-                queryset = queryset.filter(token_query)
-            queryset = queryset.distinct()
+            queryset = _buscar_conversas(queryset, search)
         return queryset
 
     @extend_schema(
