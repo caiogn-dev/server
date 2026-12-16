@@ -308,30 +308,25 @@ class RegisterView(APIView):
             from apps.marketing.services.email_automation_service import email_automation_service
             from apps.stores.models import Store
             
-            # Get store by slug or use default (pastita)
+            # Boas-vindas só em nome da loja onde a pessoa se cadastrou. Antes,
+            # sem slug (ou slug desconhecido) caía na 'pastita' e depois na
+            # primeira loja ativa: cliente de uma marca recebia e-mail de outra.
             store = None
             if store_slug:
                 store = Store.objects.filter(slug=store_slug, is_active=True).first()
-            
+
             if not store:
-                # Try to get default store (pastita)
-                store = Store.objects.filter(slug='pastita', is_active=True).first()
-            
-            if not store:
-                # Get any active store
-                store = Store.objects.filter(is_active=True).first()
-            
-            if store:
-                customer_name = f"{user.first_name} {user.last_name}".strip() or user.email.split('@')[0]
-                result = email_automation_service.on_new_user(
-                    store_id=str(store.id),
-                    email=user.email,
-                    name=customer_name,
-                )
-                logger.info(f"New user automation triggered for {user.email}: {result}")
-            else:
-                logger.warning(f"No active store found for new user automation: {user.email}")
-                
+                logger.info("Boas-vindas não enviadas: cadastro sem loja conhecida (slug=%r)", store_slug)
+                return
+
+            customer_name = f"{user.first_name} {user.last_name}".strip() or user.email.split('@')[0]
+            result = email_automation_service.on_new_user(
+                store_id=str(store.id),
+                email=user.email,
+                name=customer_name,
+            )
+            logger.info("Boas-vindas do cadastro pela loja %s: %s", store.slug, result)
+
         except Exception as e:
             logger.error(f"Failed to trigger new user automation: {e}")
 
