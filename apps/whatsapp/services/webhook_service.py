@@ -1,6 +1,7 @@
 """
 Webhook Service - Process incoming webhooks from Meta.
 """
+import hmac
 import logging
 import hashlib
 from contextlib import contextmanager
@@ -117,9 +118,14 @@ class WebhookService:
 
     def verify_webhook(self, mode: str, token: str, challenge: str) -> str:
         """Verify webhook subscription."""
-        verify_token = settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        verify_token = getattr(settings, 'WHATSAPP_WEBHOOK_VERIFY_TOKEN', None)
         
-        if mode == 'subscribe' and token == verify_token:
+        if (
+            mode == 'subscribe'
+            and verify_token
+            and token
+            and hmac.compare_digest(str(token).encode(), str(verify_token).encode())
+        ):
             logger.info("Webhook verification successful")
             return challenge
         

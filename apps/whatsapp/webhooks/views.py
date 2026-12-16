@@ -1,4 +1,5 @@
 """\nWhatsApp Webhook views.\n"""
+import hmac
 import logging
 import json
 from django.conf import settings
@@ -64,8 +65,14 @@ class WhatsAppWebhookView(APIView):
         
         verify_token = getattr(settings, 'WHATSAPP_WEBHOOK_VERIFY_TOKEN', None)
         
-        if mode == 'subscribe' and token == verify_token:
-            logger.info(f"Webhook verified with challenge: {challenge}")
+        if (
+            mode == 'subscribe'
+            and verify_token
+            and token
+            and hmac.compare_digest(str(token).encode(), str(verify_token).encode())
+            and challenge is not None
+        ):
+            logger.info("Webhook verified")
             return HttpResponse(challenge)
         else:
             logger.warning("Webhook verification failed: mode=%s", mode)
