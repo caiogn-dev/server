@@ -268,3 +268,30 @@ def numeros_do_grupo(user, slugs, janela: Janela, marcas_fora=None, agora=None) 
         'por_marca': sorted(por_marca, key=pelo_faturamento),
         'metas': _metas(user, todas, escolhidas, marcas_por_loja, agora),
     }
+
+
+# ── Cache por dono ─────────────────────────────────────────────────────────
+# A consulta é barata, mas o Início abre o dia todo. 60 s por (dono, seleção,
+# janela); salvar marca ou meta sobe a versão do dono e vence tudo de uma vez.
+
+CACHE_SEGUNDOS = 60
+
+
+def _versao(user_id) -> int:
+    from django.core.cache import cache
+
+    return cache.get_or_set(f'grupo:versao:{user_id}', 1, None)
+
+
+def chave_do_cache(user_id, *partes) -> str:
+    return ':'.join(['grupo', str(user_id), str(_versao(user_id))] + [str(p) for p in partes])
+
+
+def invalidar_cache_do_grupo(user_id) -> None:
+    from django.core.cache import cache
+
+    chave = f'grupo:versao:{user_id}'
+    try:
+        cache.incr(chave)
+    except ValueError:
+        cache.set(chave, 2, None)
