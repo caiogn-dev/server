@@ -7,6 +7,7 @@ All frontends must use /api/v1/stores/{store_slug}/ endpoints.
 """
 from .api.minhas_marcas_views import MinhasMarcasView
 from .api.grupo_views import NumerosDoGrupoView
+from .api.metas_views import MetasView
 from .api.marcas_do_delivery_views import MarcaDoDeliveryView, MarcasDoDeliveryView, SugestoesDeMarcasView
 from django.urls import path, include, re_path
 from rest_framework.routers import DefaultRouter
@@ -570,6 +571,7 @@ urlpatterns = [
     path('integracoes/ifood/', IfoodConfigView.as_view(), name='ifood-config'),
     path('minhas-marcas/', MinhasMarcasView.as_view(), name='minhas-marcas'),
     path('grupo/numeros/', NumerosDoGrupoView.as_view(), name='grupo-numeros'),
+    path('metas/', MetasView.as_view(), name='metas-do-mes'),
     path('marcas-do-delivery/', MarcasDoDeliveryView.as_view(), name='marcas-do-delivery'),
     path('marcas-do-delivery/sugestoes/', SugestoesDeMarcasView.as_view(), name='marcas-do-delivery-sugestoes'),
     path('marcas-do-delivery/<int:pk>/', MarcaDoDeliveryView.as_view(), name='marca-do-delivery'),

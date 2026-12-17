@@ -133,12 +133,13 @@ def _descricao_das_marcas(loja: Store, marcas: list) -> list:
     ]
 
 
-def _metas(user, todas: list, escolhidas: list, marcas_por_loja: dict, agora: datetime) -> dict:
-    """Metas do MÊS CORRENTE, qualquer que seja a janela do painel.
+def _metas(user, todas: list, escolhidas: list, marcas_por_loja: dict, agora: datetime,
+           janela: Janela | None = None) -> dict:
+    """Metas do MÊS CORRENTE (ou do mês da `janela`), qualquer que seja a janela do painel.
 
     O feito do mês ignora `marcas_fora`: a meta é do negócio, não da tela.
     """
-    janela = mes_corrente()
+    janela = janela or mes_corrente()
     mes = janela.inicio
     mapa = mapa_de_codigos([m for ms in marcas_por_loja.values() for m in ms])
     feito = _agregado(escolhidas, janela, mapa)
@@ -213,9 +214,7 @@ def numeros_do_grupo(user, slugs, janela: Janela, marcas_fora=None, agora=None) 
     escolhidas = [loja for loja in todas if loja.slug in pedidas] or todas
     fora = set(marcas_fora or [])
 
-    marcas_por_loja = {}
-    for marca in MarcaDaLoja.objects.filter(store__in=todas).order_by('ordem', 'nome'):
-        marcas_por_loja.setdefault(marca.store_id, []).append(marca)
+    marcas_por_loja = _marcas_por_loja(todas)
     mapa = mapa_de_codigos([m for ms in marcas_por_loja.values() for m in ms])
     soma = _agregado(escolhidas, janela, mapa)
 
@@ -295,3 +294,112 @@ def invalidar_cache_do_grupo(user_id) -> None:
         cache.incr(chave)
     except ValueError:
         cache.set(chave, 2, None)
+
+
+# ── Metas do mês ───────────────────────────────────────────────────────────
+# O dono escreve a meta no próprio número; cada campo salva sozinho. Uma linha
+# por (dono, loja, marca, mês); loja e marca vazias = a meta do grupo.
+
+CAMPOS_DE_META = ('faturamento', 'pedidos', 'ticket_medio', 'objetivo')
+
+
+class MetaInvalida(ValueError):
+    pass
+
+
+def janela_do_mes(mes, agora=None):
+    """O mês inteiro — ou, se for o corrente, do dia 1 até hoje (para ter ritmo)."""
+    from datetime import date
+
+    hoje = (agora or agora_local()).date()
+    mes = date(mes.year, mes.month, 1)
+    if mes == hoje.replace(day=1):
+        return mes_corrente()
+    ultimo = calendar.monthrange(mes.year, mes.month)[1]
+    return Janela(inicio=mes, fim=mes.replace(day=ultimo), rotulo='mês')
+
+
+def _marcas_por_loja(lojas) -> dict:
+    marcas = {}
+    for marca in MarcaDaLoja.objects.filter(store__in=lojas).order_by('ordem', 'nome'):
+        marcas.setdefault(marca.store_id, []).append(marca)
+    return marcas
+
+
+def metas_do_mes(user, mes=None, agora=None) -> dict:
+    """Todas as metas do dono num mês: grupo, cada loja e cada marca, com o feito."""
+    agora = agora or agora_local()
+    todas = list(lojas_do_grupo(user))
+    marcas = _marcas_por_loja(todas)
+    janela = janela_do_mes(mes or agora.date(), agora)
+    dados = _metas(user, todas, todas, marcas, agora, janela=janela)
+    dados['lojas_disponiveis'] = [
+        {'slug': loja.slug, 'nome': loja.name, 'logo_url': loja.get_logo_url() or '',
+         'cor': _cor_da_loja(loja), 'marcas': _descricao_das_marcas(loja, marcas[loja.id])
+         if marcas.get(loja.id) else []}
+        for loja in todas
+    ]
+    return dados
+
+
+def _valor_de_meta(campo: str, valor):
+    if campo == 'objetivo':
+        return str(valor or '').strip()[:140]
+    if valor is None or valor == '':
+        return None
+    texto = str(valor).strip()
+    if ',' in texto:
+        texto = texto.replace('.', '').replace(',', '.')
+    try:
+        numero = Decimal(texto)
+    except ArithmeticError:
+        raise MetaInvalida('Número inválido.')
+    if not numero.is_finite() or numero <= 0:
+        raise MetaInvalida('A meta precisa ser maior que zero.')
+    if campo == 'pedidos':
+        return int(numero.to_integral_value(rounding=ROUND_HALF_UP))
+    if numero >= Decimal('1e10'):
+        raise MetaInvalida('Número grande demais.')
+    return numero.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def _escopo_da_meta(user, slug, chave_marca):
+    """(loja, marca) do dono para o escopo pedido; grupo = (None, None)."""
+    loja = marca = None
+    if slug:
+        loja = lojas_do_grupo(user).filter(slug=slug).first()
+        if loja is None:
+            raise MetaInvalida('Loja não encontrada.')
+    if chave_marca:
+        try:
+            marca_id = int(str(chave_marca).split(':', 1)[1])
+        except (IndexError, ValueError):
+            raise MetaInvalida('Marca inválida.')
+        marca = MarcaDaLoja.objects.filter(pk=marca_id, store=loja).first() if loja else None
+        if marca is None:
+            raise MetaInvalida('Essa marca não é dessa loja.')
+    return loja, marca
+
+
+def salvar_meta(user, escopo: dict, campo: str, valor):
+    """Grava UM campo da meta do escopo; linha sem nada é apagada. Devolve a meta ou None."""
+    if campo not in CAMPOS_DE_META:
+        raise MetaInvalida('Campo inválido.')
+    loja, marca = _escopo_da_meta(user, escopo.get('loja'), escopo.get('marca'))
+    novo = _valor_de_meta(campo, valor)
+    mes = escopo['mes'].replace(day=1)
+    meta = MetaDoMes.objects.filter(dono=user, store=loja, marca=marca, mes=mes).first()
+    if meta is None:
+        if novo in (None, ''):
+            return None
+        meta = MetaDoMes(dono=user, store=loja, marca=marca, mes=mes)
+    setattr(meta, campo, novo)
+    vazia = all(getattr(meta, c) is None for c in ('faturamento', 'pedidos', 'ticket_medio')) and not meta.objetivo
+    if vazia:
+        if meta.pk:
+            meta.delete()
+        meta = None
+    else:
+        meta.save()
+    invalidar_cache_do_grupo(user.id)
+    return meta
