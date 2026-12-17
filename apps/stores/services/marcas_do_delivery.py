@@ -37,6 +37,10 @@ def validar_codigos(dono, codigos, marca_id=None) -> list:
             limpos.append(codigo)
     if len(limpos) > MAX_CODIGOS:
         raise MarcasErro(f'No máximo {MAX_CODIGOS} códigos por marca.')
+    principais = _codigos_das_lojas(dono)
+    da_loja = next((c for c in limpos if c.lower() in principais), None)
+    if da_loja:
+        raise MarcasErro(f'Esse é o código da própria loja {principais[da_loja.lower()]}, não de uma marca')
     outras = MarcaDaLoja.objects.filter(store__owner=dono).exclude(pk=marca_id)
     for outra in outras:
         dela = {str(c).strip().lower() for c in outra.codigos or []}
@@ -44,6 +48,19 @@ def validar_codigos(dono, codigos, marca_id=None) -> list:
         if repetido:
             raise MarcasErro(f'Esse código já é da marca {outra.nome}')
     return limpos
+
+
+def _codigos_das_lojas(dono) -> dict:
+    """Código principal de cada loja do dono (merchant do iFood, shop do 99) → nome da loja."""
+    from apps.stores.services.pedidos_da_99 import app_shop_id
+
+    codigos = {}
+    for loja in Store.objects.filter(owner=dono).select_related('ifood'):
+        codigos[app_shop_id(loja).lower()] = loja.name
+        integracao = getattr(loja, 'ifood', None)
+        if integracao and integracao.merchant_id:
+            codigos[integracao.merchant_id.strip().lower()] = loja.name
+    return codigos
 
 
 def validar_cor(cor) -> str:

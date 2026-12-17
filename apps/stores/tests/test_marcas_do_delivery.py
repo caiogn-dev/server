@@ -79,6 +79,14 @@ class MarcasDoDeliveryTest(APITestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn('Santa Parmê', r.json()['detail'])
 
+    def test_codigo_da_propria_loja_nao_vira_marca(self):
+        # O merchant principal do iFood e o app_shop_id da loja no 99 são a
+        # loja, não uma marca: virar marca jogaria todos os pedidos nela.
+        for codigo in ('principal', 'agriao', 'ce'):
+            r = self.client.post(f'{URL}?store=agriao', {'nome': 'X', 'codigos': [codigo]}, format='json')
+            self.assertEqual(r.status_code, 400, codigo)
+            self.assertIn('da própria loja', r.json()['detail'])
+
     def test_cor_invalida_400(self):
         r = self.client.post(f'{URL}?store=agriao', {'nome': 'X', 'cor': 'vermelho'}, format='json')
         self.assertEqual(r.status_code, 400)

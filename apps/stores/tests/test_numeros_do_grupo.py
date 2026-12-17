@@ -118,6 +118,24 @@ class NumerosDoGrupoTest(TestCase):
         self.assertEqual((n['metas']['grupo']['faturamento'], n['metas']['grupo']['propria']), ('13000.00', False))
         self.assertEqual(n['metas']['lojas']['ce']['faturamento'], '13000.00')
 
+    def test_meta_propria_do_grupo_vale_campo_a_campo(self):
+        # Escrever só o objetivo (ou só pedidos) no grupo não apaga a soma das
+        # lojas nos outros campos (revisão 17/12).
+        mes = hoje_local().replace(day=1)
+        MetaDoMes.objects.create(dono=self.dono, store=self.ivo, mes=mes, faturamento=Decimal('25000'), pedidos=50)
+        MetaDoMes.objects.create(dono=self.dono, store=self.ce, mes=mes, faturamento=Decimal('13000'), pedidos=150)
+        grupo = MetaDoMes.objects.create(dono=self.dono, mes=mes, objetivo='Passar de 60 mil')
+
+        g = numeros_do_grupo(self.dono, None, _janela())['metas']['grupo']
+        self.assertEqual((g['faturamento'], g['pedidos'], g['ticket_medio']), ('38000.00', 200, '190.00'))
+        self.assertEqual((g['objetivo'], g['proprios']), ('Passar de 60 mil', []))
+
+        grupo.pedidos = 400
+        grupo.save()
+        g = numeros_do_grupo(self.dono, None, _janela())['metas']['grupo']
+        self.assertEqual((g['faturamento'], g['pedidos'], g['ticket_medio']), ('38000.00', 400, '95.00'))
+        self.assertEqual(g['proprios'], ['pedidos'])
+
     def test_slug_alheio_ignorado(self):
         n = numeros_do_grupo(self.dono, ['alheia', 'ce'], _janela())
         self.assertEqual(n['lojas'], ['ce'])

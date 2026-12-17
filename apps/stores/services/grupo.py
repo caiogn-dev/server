@@ -174,20 +174,26 @@ def _metas(user, todas: list, escolhidas: list, marcas_por_loja: dict, agora: da
             f, p = feito.get((loja.id, marca.chave), [Decimal('0'), 0])
             marcas[marca.chave] = escopo(salvas.get((loja.id, marca.id)), f, p)
 
-    propria = salvas.get((None, None))
+    # A meta do grupo vale campo a campo: o que o dono escreveu no grupo manda;
+    # o que ele não escreveu é a soma das lojas. Escrever só o objetivo não
+    # apaga a soma (revisão 17/12). Com parte das lojas na tela, só a soma.
+    salva = salvas.get((None, None))
     grupo_inteiro = {loja.id for loja in escolhidas} == {loja.id for loja in todas}
-    if propria and grupo_inteiro:
-        grupo = escopo(propria, fat_grupo, ped_grupo)
-    else:
-        grupo = escopo(None, fat_grupo, ped_grupo, propria=False)
+    propria = salva if grupo_inteiro else None
+    grupo = escopo(propria, fat_grupo, ped_grupo, propria=propria is not None)
+    proprios = [c for c in ('faturamento', 'pedidos', 'ticket_medio') if propria and getattr(propria, c) is not None]
+    if 'faturamento' not in proprios:
         fats = [Decimal(m['faturamento']) for m in lojas.values() if m['faturamento']]
-        peds = [m['pedidos'] for m in lojas.values() if m['pedidos']]
         grupo['faturamento'] = _dinheiro(sum(fats)) if fats else None
+    if 'pedidos' not in proprios:
+        peds = [m['pedidos'] for m in lojas.values() if m['pedidos']]
         grupo['pedidos'] = sum(peds) if peds else None
-        if fats and peds:
-            grupo['ticket_medio'] = _dinheiro(sum(fats) / sum(peds))
-        if propria:
-            grupo['objetivo'] = propria.objetivo
+    if 'ticket_medio' not in proprios:
+        fat_meta, ped_meta = grupo['faturamento'], grupo['pedidos']
+        grupo['ticket_medio'] = _dinheiro(Decimal(fat_meta) / ped_meta) if fat_meta and ped_meta else None
+    grupo['proprios'] = proprios
+    if salva:
+        grupo['objetivo'] = salva.objetivo
     return {'mes': mes.isoformat(), 'grupo': grupo, 'lojas': lojas, 'marcas': marcas}
 
 
