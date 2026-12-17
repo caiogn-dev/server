@@ -1,0 +1,270 @@
+"""Lojas juntas (17/12): os números de várias lojas do dono, por loja e por marca.
+
+Tudo sai da régua única (`apps/stores/metrics`): pago, não cancelado, não
+teste, venda = total − frete + desconto do app, no dia do pedido. Assim o
+número do grupo bate com o de cada loja sozinha.
+
+A marca é decidida pelo CÓDIGO que o pedido guarda — `metadata.ifood.merchant_id`
+ou `metadata.99food.app_shop_id` —, nunca pelo nome, que muda de um app para
+o outro. Pedido sem código, com o restaurante principal do iFood ou com código
+que nenhuma marca cadastrou cai na própria loja: chave `loja:<slug>`. Assim a
+pizza por marca sempre soma o total da loja.
+
+Uma consulta agrega por (loja, código) — poucas linhas — e o Python mapeia.
+"""
+import calendar
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db.models import Count, Sum, TextField, Value
+from django.db.models.fields.json import KT
+from django.db.models.functions import Coalesce
+
+from apps.stores.metrics import (
+    Janela,
+    agora_local,
+    inicio_do_dia,
+    mes_corrente,
+    pedidos_de_receita,
+    valor_de_venda,
+)
+from apps.stores.models import MarcaDaLoja, MetaDoMes, Store
+
+CENTAVO = Decimal('0.01')
+COR_PADRAO = '#7D6225'
+
+
+def _dinheiro(valor) -> str:
+    return str(Decimal(valor or 0).quantize(CENTAVO, rounding=ROUND_HALF_UP))
+
+
+def _ticket(faturamento: Decimal, pedidos: int):
+    return _dinheiro(faturamento / pedidos) if pedidos else None
+
+
+def _cor_da_loja(loja: Store) -> str:
+    cor = (loja.primary_color or '').strip()
+    return cor if cor and cor.lower() != '#000000' else COR_PADRAO
+
+
+def chave_da_loja(loja: Store) -> str:
+    return f'loja:{loja.slug}'
+
+
+def lojas_do_grupo(user):
+    """Lojas ativas de que o usuário é DONO. Equipe não entra."""
+    return Store.objects.filter(owner_id=user.id, status='active').order_by('name')
+
+
+def mapa_de_codigos(marcas) -> dict:
+    """código (minúsculo) → chave da marca, por loja: {store_id: {codigo: chave}}."""
+    mapa = {}
+    for marca in marcas:
+        por_loja = mapa.setdefault(marca.store_id, {})
+        for codigo in marca.codigos or []:
+            codigo = str(codigo or '').strip().lower()
+            if codigo:
+                por_loja[codigo] = marca.chave
+    return mapa
+
+
+def chave_do_pedido(loja: Store, codigo: str, mapa: dict) -> str:
+    """De que marca é o pedido: a do código, ou a própria loja."""
+    return mapa.get(str(codigo or '').strip().lower()) or chave_da_loja(loja)
+
+
+def _dias_decorridos(janela: Janela, agora: datetime) -> float:
+    return (agora - inicio_do_dia(janela.inicio)).total_seconds() / 86400
+
+
+def _janela_do_mes_corrente(janela: Janela, agora: datetime) -> bool:
+    hoje = agora.date()
+    return janela.inicio == hoje.replace(day=1) and janela.fim == hoje
+
+
+def ritmo(valor, janela: Janela, agora: datetime):
+    """Quanto o mês fecha se seguir no passo de hoje.
+
+    Só existe na janela do mês corrente e depois de 1 dia inteiro: no dia 1 às
+    00h30 a conta multiplicaria meia hora por 31 dias.
+    """
+    if not _janela_do_mes_corrente(janela, agora):
+        return None
+    dias = _dias_decorridos(janela, agora)
+    if dias < 1:
+        return None
+    total_do_mes = calendar.monthrange(janela.inicio.year, janela.inicio.month)[1]
+    return (Decimal(valor or 0) / Decimal(str(dias)) * total_do_mes).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
+def _agregado(lojas, janela: Janela, mapa: dict) -> dict:
+    """{(store_id, chave): [faturamento, pedidos]} da régua única."""
+    codigo = Coalesce(
+        KT('metadata__ifood__merchant_id'),
+        KT('metadata__99food__app_shop_id'),
+        Value(''),
+        output_field=TextField(),
+    )
+    linhas = (
+        pedidos_de_receita(inicio=janela.inicio, fim=janela.fim)
+        .filter(store__in=lojas)
+        .annotate(_venda=valor_de_venda(), _codigo=codigo)
+        .values('store_id', '_codigo')
+        .annotate(fat=Sum('_venda'), n=Count('id'))
+    )
+    por_id = {loja.id: loja for loja in lojas}
+    soma = {}
+    for linha in linhas:
+        loja = por_id[linha['store_id']]
+        chave = chave_do_pedido(loja, linha['_codigo'], mapa.get(loja.id, {}))
+        atual = soma.setdefault((loja.id, chave), [Decimal('0'), 0])
+        atual[0] += Decimal(linha['fat'] or 0)
+        atual[1] += linha['n']
+    return soma
+
+
+def _descricao_das_marcas(loja: Store, marcas: list) -> list:
+    """Marcas de uma loja na ordem do seletor; a principal (a loja) vem primeiro."""
+    principal = {'chave': chave_da_loja(loja), 'nome': loja.name, 'logo_url': loja.get_logo_url() or '',
+                 'cor': _cor_da_loja(loja), 'principal': True}
+    return [principal] + [
+        {'chave': m.chave, 'nome': m.nome, 'logo_url': m.logo_url(), 'cor': m.cor, 'principal': False}
+        for m in marcas
+    ]
+
+
+def _metas(user, todas: list, escolhidas: list, marcas_por_loja: dict, agora: datetime) -> dict:
+    """Metas do MÊS CORRENTE, qualquer que seja a janela do painel.
+
+    O feito do mês ignora `marcas_fora`: a meta é do negócio, não da tela.
+    """
+    janela = mes_corrente()
+    mes = janela.inicio
+    mapa = mapa_de_codigos([m for ms in marcas_por_loja.values() for m in ms])
+    feito = _agregado(escolhidas, janela, mapa)
+    salvas = {
+        (meta.store_id, meta.marca_id): meta
+        for meta in MetaDoMes.objects.filter(dono=user, mes=mes)
+    }
+
+    def escopo(meta, fat: Decimal, ped: int, propria=True) -> dict:
+        return {
+            'faturamento': _dinheiro(meta.faturamento) if meta and meta.faturamento is not None else None,
+            'pedidos': meta.pedidos if meta else None,
+            'ticket_medio': _dinheiro(meta.ticket_medio) if meta and meta.ticket_medio is not None else None,
+            'objetivo': meta.objetivo if meta else '',
+            'feito_faturamento': _dinheiro(fat),
+            'feito_pedidos': ped,
+            'feito_ticket': _ticket(fat, ped),
+            'ritmo_faturamento': _texto(ritmo(fat, janela, agora)),
+            'ritmo_pedidos': _inteiro(ritmo(ped, janela, agora)),
+            'propria': propria,
+        }
+
+    lojas, marcas = {}, {}
+    fat_grupo, ped_grupo = Decimal('0'), 0
+    for loja in escolhidas:
+        fat = sum((v[0] for (sid, _), v in feito.items() if sid == loja.id), Decimal('0'))
+        ped = sum(v[1] for (sid, _), v in feito.items() if sid == loja.id)
+        fat_grupo += fat
+        ped_grupo += ped
+        lojas[loja.slug] = escopo(salvas.get((loja.id, None)), fat, ped)
+        for marca in marcas_por_loja.get(loja.id, []):
+            f, p = feito.get((loja.id, marca.chave), [Decimal('0'), 0])
+            marcas[marca.chave] = escopo(salvas.get((loja.id, marca.id)), f, p)
+
+    propria = salvas.get((None, None))
+    grupo_inteiro = {loja.id for loja in escolhidas} == {loja.id for loja in todas}
+    if propria and grupo_inteiro:
+        grupo = escopo(propria, fat_grupo, ped_grupo)
+    else:
+        grupo = escopo(None, fat_grupo, ped_grupo, propria=False)
+        fats = [Decimal(m['faturamento']) for m in lojas.values() if m['faturamento']]
+        peds = [m['pedidos'] for m in lojas.values() if m['pedidos']]
+        grupo['faturamento'] = _dinheiro(sum(fats)) if fats else None
+        grupo['pedidos'] = sum(peds) if peds else None
+        if fats and peds:
+            grupo['ticket_medio'] = _dinheiro(sum(fats) / sum(peds))
+        if propria:
+            grupo['objetivo'] = propria.objetivo
+    return {'mes': mes.isoformat(), 'grupo': grupo, 'lojas': lojas, 'marcas': marcas}
+
+
+def _texto(valor):
+    return str(valor) if valor is not None else None
+
+
+def _inteiro(valor):
+    return int(valor.quantize(Decimal('1'), rounding=ROUND_HALF_UP)) if valor is not None else None
+
+
+def numeros_do_grupo(user, slugs, janela: Janela, marcas_fora=None, agora=None) -> dict:
+    """Os números das lojas escolhidas do dono, por loja e por marca.
+
+    `slugs` vazio/None = todas as lojas do dono; slug que não é dele é
+    ignorado. `marcas_fora` são chaves (`marca:<id>` ou `loja:<slug>`) que a
+    tela tirou da conta.
+    """
+    agora = agora or agora_local()
+    todas = list(lojas_do_grupo(user))
+    if len(todas) < 2:
+        return {'grupo': False}
+    pedidas = set(slugs or [])
+    escolhidas = [loja for loja in todas if loja.slug in pedidas] or todas
+    fora = set(marcas_fora or [])
+
+    marcas_por_loja = {}
+    for marca in MarcaDaLoja.objects.filter(store__in=todas).order_by('ordem', 'nome'):
+        marcas_por_loja.setdefault(marca.store_id, []).append(marca)
+    mapa = mapa_de_codigos([m for ms in marcas_por_loja.values() for m in ms])
+    soma = _agregado(escolhidas, janela, mapa)
+
+    por_loja, por_marca = [], []
+    total_fat, total_ped = Decimal('0'), 0
+    for loja in escolhidas:
+        fat_loja, ped_loja = Decimal('0'), 0
+        for desc in _descricao_das_marcas(loja, marcas_por_loja.get(loja.id, [])):
+            if desc['chave'] in fora:
+                continue
+            fat, ped = soma.get((loja.id, desc['chave']), [Decimal('0'), 0])
+            fat_loja += fat
+            ped_loja += ped
+            por_marca.append({
+                'chave': desc['chave'], 'loja': loja.slug, 'nome': desc['nome'],
+                'logo_url': desc['logo_url'], 'cor': desc['cor'],
+                'faturamento': _dinheiro(fat), 'pedidos': ped, 'ticket_medio': _ticket(fat, ped),
+            })
+        total_fat += fat_loja
+        total_ped += ped_loja
+        por_loja.append({
+            'slug': loja.slug, 'nome': loja.name, 'logo_url': loja.get_logo_url() or '',
+            'cor': _cor_da_loja(loja), 'faturamento': _dinheiro(fat_loja), 'pedidos': ped_loja,
+            'ticket_medio': _ticket(fat_loja, ped_loja),
+        })
+
+    def pelo_faturamento(linha):
+        return -Decimal(linha['faturamento'])
+
+    return {
+        'grupo': True,
+        'janela': {
+            'inicio': janela.inicio.isoformat(), 'fim': janela.fim.isoformat(),
+            'mes_corrente': _janela_do_mes_corrente(janela, agora),
+        },
+        'lojas_disponiveis': [
+            {'slug': loja.slug, 'nome': loja.name, 'logo_url': loja.get_logo_url() or '',
+             'cor': _cor_da_loja(loja),
+             'marcas': _descricao_das_marcas(loja, marcas_por_loja.get(loja.id, []))
+             if marcas_por_loja.get(loja.id) else []}
+            for loja in todas
+        ],
+        'lojas': [loja.slug for loja in escolhidas],
+        'totais': {
+            'faturamento': _dinheiro(total_fat), 'pedidos': total_ped, 'ticket_medio': _ticket(total_fat, total_ped),
+            'ritmo_faturamento': _texto(ritmo(total_fat, janela, agora)),
+            'ritmo_pedidos': _inteiro(ritmo(total_ped, janela, agora)),
+        },
+        'por_loja': sorted(por_loja, key=pelo_faturamento),
+        'por_marca': sorted(por_marca, key=pelo_faturamento),
+        'metas': _metas(user, todas, escolhidas, marcas_por_loja, agora),
+    }
