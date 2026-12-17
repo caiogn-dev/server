@@ -16,7 +16,7 @@ import calendar
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Count, Sum, TextField, Value
+from django.db.models import Count, Q, Sum, TextField, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce
 
@@ -51,9 +51,39 @@ def chave_da_loja(loja: Store) -> str:
     return f'loja:{loja.slug}'
 
 
+def _sou_dono(user_id) -> Q:
+    """Dono = o `owner` do cadastro ou quem a equipe marca como Dono (ativo).
+
+    A conta do dia a dia do dono costuma não ser o `owner` do cadastro (17/12:
+    graccius opera, graco é o owner). Gerente, operador e staff legado não entram.
+    """
+    return Q(owner_id=user_id) | Q(
+        storeteammember_set__user_id=user_id,
+        storeteammember_set__role='owner',
+        storeteammember_set__is_active=True,
+    )
+
+
 def lojas_do_grupo(user):
-    """Lojas ativas de que o usuário é DONO. Equipe não entra."""
-    return Store.objects.filter(owner_id=user.id, status='active').order_by('name')
+    """Lojas ativas de que o usuário é DONO (cadastro ou equipe)."""
+    return Store.objects.filter(_sou_dono(user.id), status='active').distinct().order_by('name')
+
+
+def e_dono_da_loja(user, loja: Store) -> bool:
+    if not getattr(user, 'is_authenticated', False):
+        return False
+    return loja.owner_id == user.id or Store.objects.filter(_sou_dono(user.id), pk=loja.pk).exists()
+
+
+def donos_da_loja(loja: Store) -> set:
+    """Ids de todos os donos da loja: quem tem a soma do grupo para renovar."""
+    from apps.stores.models import StoreTeamMember
+
+    ids = set(StoreTeamMember.objects.filter(tenant=loja, role='owner', is_active=True)
+              .values_list('user_id', flat=True))
+    if loja.owner_id:
+        ids.add(loja.owner_id)
+    return ids
 
 
 def mapa_de_codigos(marcas) -> dict:
@@ -300,6 +330,12 @@ def invalidar_cache_do_grupo(user_id) -> None:
         cache.incr(chave)
     except ValueError:
         cache.set(chave, 2, None)
+
+
+def invalidar_cache_da_loja(loja: Store) -> None:
+    """Mudou algo da loja (marca, código): renova a soma de cada dono dela."""
+    for user_id in donos_da_loja(loja):
+        invalidar_cache_do_grupo(user_id)
 
 
 # ── Metas do mês ───────────────────────────────────────────────────────────

@@ -37,6 +37,10 @@ class StoreSerializer(serializers.ModelSerializer):
     # as dez telas de automação. A resposta honesta é a conta conectada, e ela
     # vem do mesmo lugar que o checklist usa.
     whatsapp_conectado = serializers.SerializerMethodField()
+    # Dono = `owner` do cadastro OU Dono na equipe. O painel abre Lojas juntas,
+    # Metas e Marcas por isto; `owner` sozinho escondia tudo da conta do dia a
+    # dia do dono, que está na equipe e não é o owner (17/12).
+    sou_dono = serializers.SerializerMethodField()
     products_count = serializers.SerializerMethodField()
     orders_count = serializers.SerializerMethodField()
     avg_rating = serializers.SerializerMethodField()
@@ -103,7 +107,7 @@ class StoreSerializer(serializers.ModelSerializer):
             'usa_gateway_da_plataforma',
             'integrations_count', 'whatsapp_conectado',
             'products_count', 'orders_count',
-            'created_at', 'updated_at', 'is_active'
+            'created_at', 'updated_at', 'is_active', 'sou_dono',
         ]
         read_only_fields = ['id', 'owner', 'created_at', 'updated_at',
                             'plan', 'trial_ends_at']
@@ -262,6 +266,22 @@ class StoreSerializer(serializers.ModelSerializer):
             {'id': str(b.id), 'url': build_absolute_media_url(b.image.url), 'position': b.position}
             for b in obj.banners.all() if b.image
         ]
+
+    def get_sou_dono(self, obj) -> bool:
+        user = getattr(self.context.get('request'), 'user', None)
+        if not getattr(user, 'is_authenticated', False):
+            return False
+        if obj.owner_id == user.id:
+            return True
+        # Uma consulta por resposta, não por loja: o contexto é o da lista inteira.
+        chave = '_lojas_em_que_e_dono_pela_equipe'
+        if chave not in self.context:
+            from apps.stores.models import StoreTeamMember
+            self.context[chave] = set(
+                StoreTeamMember.objects.filter(user=user, role='owner', is_active=True)
+                .values_list('tenant_id', flat=True)
+            )
+        return obj.id in self.context[chave]
 
     def get_logo_url(self, obj):
         return obj.get_logo_url()

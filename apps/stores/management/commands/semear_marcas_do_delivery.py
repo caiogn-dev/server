@@ -17,7 +17,7 @@ from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
 
 from apps.stores.models import MarcaDaLoja, Store
-from apps.stores.services.grupo import invalidar_cache_do_grupo
+from apps.stores.services.grupo import invalidar_cache_da_loja
 
 PASTA = Path(__file__).resolve().parent / 'marcas_do_delivery'
 
@@ -86,5 +86,5 @@ class Command(BaseCommand):
             usados.update(c.lower() for c in marca.codigos or [])
 
         if not seco:
-            invalidar_cache_do_grupo(loja.owner_id)
+            invalidar_cache_da_loja(loja)
         self.stdout.write(self.style.SUCCESS('ensaio — nada gravado' if seco else 'pronto'))

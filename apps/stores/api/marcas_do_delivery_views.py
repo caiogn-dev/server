@@ -19,13 +19,13 @@ from rest_framework.views import APIView
 from apps.core.permissions import user_can_access_store
 from apps.stores.models import MarcaDaLoja, Store
 from apps.stores.services import marcas_do_delivery as servico
-from apps.stores.services.grupo import _cor_da_loja
+from apps.stores.services.grupo import _cor_da_loja, e_dono_da_loja
 
 CAMPOS = ('nome', 'cor', 'codigos', 'ordem')
 
 
 def _do_dono(user, store):
-    if store.owner_id == user.id:
+    if e_dono_da_loja(user, store):
         return store
     if user_can_access_store(user, store):
         raise PermissionDenied('Só o dono da loja cadastra as marcas.')

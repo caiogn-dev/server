@@ -15,7 +15,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce, Lower
 
 from apps.stores.models import MarcaDaLoja, Store, StoreOrder
-from apps.stores.services.grupo import invalidar_cache_do_grupo
+from apps.stores.services.grupo import invalidar_cache_da_loja
 
 COR = re.compile(r'^#[0-9A-Fa-f]{6}$')
 MAX_CODIGOS = 20
@@ -111,16 +111,16 @@ def aplicar(marca: MarcaDaLoja, dados, arquivo=None) -> MarcaDaLoja:
     if arquivo is not None:
         salvar_logo(marca, arquivo)
     marca.save()
-    invalidar_cache_do_grupo(marca.store.owner_id)
+    invalidar_cache_da_loja(marca.store)
     return marca
 
 
 def apagar(marca: MarcaDaLoja) -> None:
-    dono_id = marca.store.owner_id
+    loja = marca.store
     if marca.logo:
         marca.logo.storage.delete(marca.logo.name)
     marca.delete()
-    invalidar_cache_do_grupo(dono_id)
+    invalidar_cache_da_loja(loja)
 
 
 def _ids_do_ifood(loja: Store) -> dict:

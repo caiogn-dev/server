@@ -9,7 +9,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 from rest_framework.test import APITestCase
 
-from apps.stores.models import MarcaDaLoja, Store, StoreOrder
+from apps.stores.models import MarcaDaLoja, Store, StoreOrder, StoreTeamMember
 from apps.stores.models.ifood import StoreIfoodIntegration
 
 User = get_user_model()
@@ -101,6 +101,25 @@ class MarcasDoDeliveryTest(APITestCase):
         self.agriao.staff.add(equipe)
         self.client.force_authenticate(equipe)
         self.assertEqual(self.client.get(URL, {'store': 'agriao'}).status_code, 403)
+
+    def test_dono_pela_equipe_cadastra(self):
+        socio = User.objects.create_user(username='socio', email='s@t.com', password='x')
+        StoreTeamMember.objects.create(tenant=self.agriao, user=socio, role='owner', is_active=True)
+        self.client.force_authenticate(socio)
+        self.assertEqual(self.client.get(URL, {'store': 'agriao'}).status_code, 200)
+        r = self.client.patch(f'{URL}{self.sp.pk}/', {'cor': '#C0392B'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_mexer_na_marca_renova_a_soma_de_todos_os_donos(self):
+        from apps.stores.services.grupo import _versao
+        socio = User.objects.create_user(username='socio', email='s@t.com', password='x')
+        StoreTeamMember.objects.create(tenant=self.agriao, user=socio, role='owner', is_active=True)
+        antes = _versao(socio.id)
+        self.client.patch(f'{URL}{self.sp.pk}/', {'cor': '#C0392B'}, format='json')
+        self.assertGreater(_versao(socio.id), antes)
+        antes = _versao(socio.id)
+        self.client.delete(f'{URL}{self.sp.pk}/')
+        self.assertGreater(_versao(socio.id), antes)
 
     def test_sugestoes_tiram_codigos_ja_cadastrados(self):
         self._pedido_99('5764616574519216512', 'GoPoke - Palmas')
