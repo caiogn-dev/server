@@ -74,6 +74,10 @@ class CupomSoPromoDoDiaFicaForaTest(TestCase):
             self.store, codigo, Decimal(str(carrinho.subtotal)),
             items=CheckoutService._coupon_items(carrinho),
         )
+        # Desde 17/12, cupom que daria R$ 0 volta recusado com o motivo
+        # (test_cupom_que_daria_zero_nao_e_gasto.py): aqui conta como zero.
+        if r.get('sem_desconto'):
+            return Decimal('0.00')
         self.assertTrue(r['valid'], r)
         return Decimal(str(r['discount'])).quantize(Decimal('0.01'))
 

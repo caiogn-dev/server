@@ -62,8 +62,12 @@ class DescontoNaoEmpilhaEmOfertaTest(TestCase):
         CartService.add_product(carrinho, self.oferta, 2)
         r = CheckoutService.validate_coupon(self.store, 'VIP5', Decimal('40.00'),
                                             items=CheckoutService._coupon_items(carrinho))
-        self.assertTrue(r['valid'])
-        self.assertEqual(r['discount'], 0.0)
+        # Desde 17/12 o "válido, R$ 0" virou recusa com o motivo — a sacola
+        # mostra a frase e o checkout não gasta o cupom
+        # (test_cupom_que_daria_zero_nao_e_gasto.py).
+        self.assertFalse(r['valid'])
+        self.assertTrue(r['sem_desconto'])
+        self.assertEqual(r['error'], 'Não vale para a promoção do dia')
 
     def test_sacola_marca_item_em_oferta(self):
         from apps.stores.api.serializers import StoreCartSerializer

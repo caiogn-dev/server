@@ -834,7 +834,26 @@ class CheckoutService:
                 return {'valid': False, 'error': error_message}
 
             discount = coupon.calculate_discount(subtotal, items=items)
-            
+
+            # Cupom que não desconta NADA nesta sacola é recusado com o motivo
+            # (17/12, Elinete CE-2612171712: 2 Queridinhas da promoção do dia e
+            # o 10% da roleta). Antes saía "válido, R$ 0": a sacola pintava
+            # "-10%" sem mexer no total e o checkout gastava o prêmio.
+            # `sem_desconto` avisa o checkout para seguir sem ele, sem gastar.
+            # Só numa sacola de verdade (itens e subtotal): o "Usar agora" da
+            # roleta e a faixa do cupom em destaque perguntam com subtotal 0,
+            # às vezes de sacola vazia — ali o cupom ainda tem que entrar.
+            if (items and subtotal and subtotal > 0 and discount <= 0
+                    and coupon.discount_type != StoreCoupon.DiscountType.FREE_DELIVERY):
+                sem_a_regra_da_oferta = [{**i, 'em_oferta': False} for i in items]
+                culpa_da_promocao = coupon._eligible_subtotal(subtotal, items=sem_a_regra_da_oferta) > 0
+                return {
+                    'valid': False,
+                    'sem_desconto': True,
+                    'error': ('Não vale para a promoção do dia' if culpa_da_promocao
+                              else 'Não vale para os itens da sacola'),
+                }
+
             return {
                 'valid': True,
                 'coupon_id': str(coupon.id),
@@ -1260,6 +1279,15 @@ class CheckoutService:
                         f'Cupom {coupon_code} não pôde ser aplicado: '
                         'limite de uso atingido'
                     )
+            elif coupon_result.get('sem_desconto'):
+                # Não desconta nada nesta sacola (só promoção do dia, ou nada do
+                # escopo). A tela já mostra R$ 0 e o motivo, então o pedido sai
+                # pelo que ela mostra, SEM o cupom — e o cupom não é gasto: o
+                # prêmio da roleta continua valendo para o próximo pedido (17/12).
+                logger.info(
+                    'Cupom %s não desconta nesta sacola (%s); pedido segue sem ele',
+                    coupon_code, coupon_result.get('error'),
+                )
             else:
                 # O cupom foi recusado AQUI, depois de a tela já ter mostrado o
                 # desconto — a validação do storefront roda antes e, até 03/09,
