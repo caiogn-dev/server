@@ -38,6 +38,7 @@ from .banner import StoreBanner, MAXIMO_DE_BANNERS
 # Coupon
 from .coupon import StoreCoupon, StoreCouponRedemption
 from .roleta import RoletaGiro, RoletaVista
+from .grupo import MarcaDaLoja, MetaDoMes
 
 # Delivery
 from .delivery import StoreDeliveryZone
@@ -121,6 +122,8 @@ __all__ = [
     'StoreCoupon',
     'StoreCouponRedemption',
     'RoletaGiro',
+    'MarcaDaLoja',
+    'MetaDoMes',
     'RoletaVista',
     # Delivery
     'StoreDeliveryZone',
