@@ -69,6 +69,7 @@ from .series import (
     serie_temporal,
     top_produtos,
     totais,
+    variacao_pct,
 )
 from .vendas import recorte_do_historico, vendas_do_periodo
 
@@ -115,6 +116,7 @@ __all__ = [
     'serie_temporal',
     'top_produtos',
     'totais',
+    'variacao_pct',
     # vendas do período (relatório de Vendas, mesma régua do Histórico)
     'recorte_do_historico',
     'vendas_do_periodo',

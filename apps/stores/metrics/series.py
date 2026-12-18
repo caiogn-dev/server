@@ -281,6 +281,22 @@ def top_produtos(loja, janela: Janela, limite=10, incluir_teste=False) -> list:
     ]
 
 
+def variacao_pct(atual, anterior) -> float | None:
+    """Quanto `atual` variou sobre `anterior`, em %, com uma casa.
+
+    `None` quando o anterior é zero ou vazio: uma loja que saiu de R$ 0 para
+    R$ 2.888 não teve "0%" nem "+∞%" — não há base de comparação, e o painel
+    mostra isso em vez de inventar um número. Atual vazio conta como zero.
+    """
+    if anterior is None:
+        return None
+    base = Decimal(str(anterior))
+    if not base:
+        return None
+    agora = Decimal(str(atual)) if atual is not None else Decimal('0')
+    return float(round((agora - base) / base * 100, 1))
+
+
 def comparar_periodo(loja, janela: Janela, incluir_teste=False) -> dict:
     """Compara a janela com a anterior, do mesmo tamanho.
 
