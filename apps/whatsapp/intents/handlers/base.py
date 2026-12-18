@@ -26,6 +26,25 @@ def _normalize_text(s: str) -> str:
     )
 
 
+def nome_e_preco_do_item(produto, item):
+    """Linha da sessão → ("Molho Mostarda e mel", preço unitário).
+
+    O robô grava o sabor em `variant_id`; os resumos por botão liam só o
+    produto e mostravam "Molho" com o preço do produto, mesmo quando o sabor
+    tem preço próprio. O preço sai de StoreProductVariant.preco_vigente(), a
+    mesma regra do carrinho.
+    """
+    variant_id = item.get('variant_id')
+    if variant_id:
+        try:
+            sabor = produto.variants.filter(id=variant_id, is_active=True).first()
+        except Exception:  # id torto na sessão: cai para o produto puro
+            sabor = None
+        if sabor:
+            return f'{produto.name} {sabor.name}', sabor.preco_vigente()
+    return produto.name, produto.preco_vigente()
+
+
 def pedido_de_localizacao(prefixo: str = '', sufixo: str = '') -> 'HandlerResult':
     """Pede a localização com o botão nativo; reserva = texto do Anexar."""
     antes = f"{prefixo}\n\n" if prefixo else ''
@@ -626,11 +645,11 @@ class IntentHandler:
                 try:
                     p = StoreProduct.objects.get(id=it['product_id'], is_active=True)
                     qty = int(it.get('quantity', 1))
-                    price = float(p.preco_vigente())
-                    item_total = qty * price
+                    nome, preco = nome_e_preco_do_item(p, it)
+                    item_total = qty * float(preco)
                     subtotal += item_total
                     price_fmt = moeda(item_total)
-                    lines.append(f"• {qty}x {p.name} — {price_fmt}")
+                    lines.append(f"• {qty}x {nome} — {price_fmt}")
                 except Exception as exc:
                     logger.warning("[_show_order_summary_and_ask_notes] Produto %s: %s", it.get('product_id'), exc)
         fee = float(delivery_fee or 0)

@@ -21,7 +21,8 @@ from apps.stores.tests.factories import make_store, make_product, make_variant
 
 def _tools(agent, store, phone=""):
     with patch.object(LangchainService, '_create_llm', return_value=Mock()), \
-         patch.object(LangchainService, '_create_redis_client', return_value=Mock()):
+         patch.object(LangchainService, '_create_redis_client',
+                      return_value=Mock(get=Mock(return_value=None))):  # Redis vazio
         svc = LangchainService(agent)
     return {t.name: t for t in svc._build_tools(phone_number=phone, store=store)}
 
@@ -235,6 +236,8 @@ def test_combo_com_sabores_certos_entra_no_carrinho(agent, combo_com_molho_inclu
         {"nome": "Kit Família", "sabores": "Salada Caesar, Salada Caesar"}
     )
     assert 'Erro' not in out
+    # O grupo "Molho incluso" só tem uma opção: entra sozinho, sem perguntar.
+    assert 'adicionado' in out.lower(), out
 
 
 def test_sabor_inexistente_e_recusado_com_as_opcoes(agent, combo_com_molho_incluso):

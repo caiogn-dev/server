@@ -38,6 +38,11 @@ _BUTTON_TITLE_MAX = 20
 _BUTTON_ID_MAX = 256
 
 
+#: O que o orquestrador diz quando nenhum caminho respondeu. Não é resposta:
+#: quem a recebe atrasada (timeout) deixa o agente reserva responder.
+RESPOSTA_GENERICA = 'Como posso te ajudar? 👇'
+
+
 def _validate_buttons(buttons: Optional[List[Dict]]) -> Optional[List[Dict]]:
     """
     Valida e normaliza a lista de botões para o formato esperado pela API WhatsApp.
@@ -1429,7 +1434,7 @@ class UnifiedService:
             {'id': 'contact_support', 'title': '👤 Atendente'},
         ]
         return UnifiedResponse(
-            content='Como posso te ajudar? 👇',
+            content=RESPOSTA_GENERICA,
             source=ResponseSource.FALLBACK,
             metadata={
                 'intent': intent.value,

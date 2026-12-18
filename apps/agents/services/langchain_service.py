@@ -1166,6 +1166,45 @@ class LangchainService:
         import unicodedata
         return unicodedata.normalize('NFD', texto or '').encode('ascii', 'ignore').decode().lower()
 
+    #: Palavras que não distinguem nada: "molho DE mostarda COM mel".
+    _PALAVRAS_VAZIAS = frozenset({'de', 'da', 'do', 'das', 'dos', 'com', 'e', 'a', 'o', 'sem', 'extra', 'extras'})
+
+    @classmethod
+    def _palavras(cls, texto: str) -> frozenset:
+        """Palavras que identificam: sem acento, sem vazias, no singular ("molhos" → "molho")."""
+        import re as _re
+        palavras = set()
+        for p in _re.findall(r'[a-z0-9]+', cls._slug_compare(texto or '')):
+            if p in cls._PALAVRAS_VAZIAS:
+                continue
+            if len(p) > 3 and p.endswith('s'):
+                p = p[:-1]
+            palavras.add(p)
+        return frozenset(palavras)
+
+    def _resolver_variante(self, variantes, texto: str):
+        """O sabor que o texto pede, ou None se não dá para dizer qual."""
+        if not (texto or '').strip():
+            return None
+        alvo = self._slug_compare(texto).strip()
+        exatos = [v for v in variantes if self._slug_compare(v.name).strip() == alvo]
+        if exatos:
+            return exatos[0]
+        pedidas = self._palavras(texto)
+        # Todas as palavras do sabor estão no texto ("mostarda com mel" ⊇ "mostarda e mel").
+        contidas = [v for v in variantes if self._palavras(v.name) and self._palavras(v.name) <= pedidas]
+        if contidas:
+            maior = max(len(self._palavras(v.name)) for v in contidas)
+            melhores = [v for v in contidas if len(self._palavras(v.name)) == maior]
+            if len(melhores) == 1:
+                return melhores[0]
+        # Texto curto que só um sabor contém ("maracuja", "lemon").
+        if pedidas:
+            parciais = [v for v in variantes if pedidas <= self._palavras(v.name)]
+            if len(parciais) == 1:
+                return parciais[0]
+        return None
+
     def _match_product(self, store, nome: str):
         """Melhor casamento por nome. Empate resolve pelo nome mais curto —
         'Molho' ganha de 'Molho Especial da Casa' quando o cliente diz 'molho'."""
@@ -1386,11 +1425,12 @@ class LangchainService:
                 return f"Erro ao consultar o combo: {exc}"
 
         @tool
-        def adicionar_combo_ao_carrinho(nome: str, sabores: str, quantidade: int = 1) -> str:
+        def adicionar_combo_ao_carrinho(nome: str, sabores: str = "", quantidade: int = 1) -> str:
             """Adiciona um COMBO ao carrinho com os sabores escolhidos pelo cliente.
             `sabores` é a lista separada por vírgula, na ordem que o cliente pediu
-            (ex.: "Frango, 4 Queijos, Bacalhau, Linguiça"). Use SEMPRE que o cliente
-            fechar um combo — não adicione os itens do combo um a um."""
+            (ex.: "Frango, 4 Queijos, Bacalhau, Linguiça" ou "Queridinha, Mostarda e mel").
+            Combo sem escolha (cada parte com uma opção só) fecha com `sabores` vazio.
+            Use SEMPRE que o cliente fechar um combo — não adicione os itens do combo um a um."""
             if not store:
                 return "Loja não disponível."
             try:
@@ -1398,8 +1438,9 @@ class LangchainService:
                 if not combo:
                     return f"Combo '{nome}' não encontrado. Não invente — ofereça ver os combos."
 
-                escolhidos = [s.strip() for s in (sabores or '').split(',') if s.strip()]
-                grupos = list(combo.groups.all().prefetch_related('product_options__product'))
+                grupos = list(combo.groups.all().prefetch_related(
+                    'product_options__product', 'variant_limits__variant__product',
+                ))
                 if not grupos:
                     return f"O combo {combo.name} está sem grupos de escolha cadastrados."
 
@@ -1407,35 +1448,56 @@ class LangchainService:
                 # com "escolha 2 saladas" + "escolha 1 molho" fecha numa frase
                 # só, do jeito que o cliente fala, sem obrigar o agente a
                 # entender a estrutura interna do combo.
-                opcoes = []  # (grupo, nome, produto)
+                # A opção é PRODUTO (grupo de produtos) ou SABOR (grupo de
+                # variantes, ex.: "escolha o molho"). Até 18/12 só produto era
+                # lido e combo com grupo de sabores dava "sem opções".
+                opcoes = []  # (grupo, nome, id que vai no group_selections, nome curto)
                 for g in grupos:
                     for o in g.product_options.all():
-                        opcoes.append((g, o.product.name, o.product))
+                        opcoes.append((g, o.product.name, str(o.product.id), o.product.name))
+                    for lim in g.variant_limits.all():
+                        v = lim.variant
+                        if not getattr(v, 'is_active', True):
+                            continue
+                        opcoes.append((g, v.name, str(v.id), f"{v.product.name} {v.name}"))
+                        opcoes.append((g, f"{v.product.name} {v.name}", str(v.id), f"{v.product.name} {v.name}"))
                 if not opcoes:
                     return f"O combo {combo.name} está sem opções cadastradas."
 
                 escolhidos = [s.strip() for s in (sabores or '').split(',') if s.strip()]
-                if not escolhidos:
-                    return f"Diga quais itens o cliente escolheu para o {combo.name}."
 
-                por_grupo, nao_encontrados = {}, []
+                por_grupo, nao_encontrados, nomes = {}, [], []
                 for termo in escolhidos:
                     alvo = self._slug_compare(termo)
                     exatos = [t for t in opcoes if self._slug_compare(t[1]) == alvo]
                     parciais = [t for t in opcoes if alvo in self._slug_compare(t[1])]
-                    achado = exatos[0] if exatos else (parciais[0] if len(parciais) == 1 else None)
+                    if not exatos and len({t[2] for t in parciais}) > 1:
+                        parciais = []
+                    achado = exatos[0] if exatos else (parciais[0] if parciais else None)
                     if not achado:
                         nao_encontrados.append(termo)
                         continue
-                    grupo, _, produto = achado
-                    por_grupo.setdefault(str(grupo.id), []).append(produto)
+                    grupo, _, ident, curto = achado
+                    por_grupo.setdefault(str(grupo.id), []).append(ident)
+                    nomes.append(curto)
 
                 if nao_encontrados:
-                    disponiveis = ", ".join(sorted({n for _, n, _ in opcoes}))
+                    disponiveis = ", ".join(sorted({o[3] for o in opcoes}))
                     return (
                         f"Não achei no {combo.name}: {', '.join(nao_encontrados)}. "
                         f"Opções: {disponiveis}."
                     )
+
+                # Grupo com UMA opção não é escolha ("Queridinha + Especial
+                # Filé"): completa sozinho. Só pede quem tem o que escolher.
+                for g in grupos:
+                    exigidos = g.min_selections or 0
+                    if not exigidos or por_grupo.get(str(g.id)):
+                        continue
+                    ids = list(dict.fromkeys(o[2] for o in opcoes if o[0] is g))
+                    if len(ids) == 1:
+                        por_grupo[str(g.id)] = ids * exigidos
+                        nomes.extend([next(o[3] for o in opcoes if o[2] == ids[0])] * exigidos)
 
                 # Cada grupo obrigatório precisa da própria cota. Fechar com
                 # menos entrega combo incompleto para a cozinha.
@@ -1455,8 +1517,6 @@ class LangchainService:
                             f"\"{rotulo}\" e vieram {recebidos}."
                         )
 
-                resolvidos = [p for lista in por_grupo.values() for p in lista]
-
                 cart = _get_cart()
                 cart["items"].append({
                     "combo_id": str(combo.id),
@@ -1466,13 +1526,13 @@ class LangchainService:
                     # pedido usa o preço do catálogo (StoreCartComboItem.save).
                     "unit_price": float(combo.price),
                     "total": float(combo.price) * max(int(quantidade), 1),
-                    "group_selections": {gid: [str(p.id) for p in lista] for gid, lista in por_grupo.items()},
+                    "group_selections": {gid: list(lista) for gid, lista in por_grupo.items()},
                 })
                 _save_cart(cart)
 
                 total = sum(i.get("total", 0) for i in cart["items"])
                 return (
-                    f"✓ {quantidade}x {combo.name} ({', '.join(p.name for p in resolvidos)}) "
+                    f"✓ {quantidade}x {combo.name} ({', '.join(nomes)}) "
                     f"adicionado por R$ {combo.price} cada.\n"
                     f"Carrinho: {len(cart['items'])} item(ns) | Total: R$ {total:.2f}"
                 )
@@ -1605,21 +1665,50 @@ class LangchainService:
                 sm = _session_manager()
                 sessao = sm.get_or_create_session() if sm else None
                 if sessao and sessao.cart_data:
+                    from apps.stores.models import StoreCombo as _SC
                     from apps.stores.models import StoreProduct as _SP
                     pending = sessao.cart_data.get('pending_items') or []
                     items = []
                     for it in pending:
                         try:
+                            # Combo montado pelos botões (ou pela IA em outra
+                            # conversa): volta com as escolhas e o preço do catálogo.
+                            if it.get('combo_id'):
+                                combos = _SC.objects.filter(id=it['combo_id'], is_active=True)
+                                if store is not None:
+                                    combos = combos.filter(store=store)
+                                combo = combos.first()
+                                if combo is None:
+                                    continue
+                                qty = max(int(it.get('quantity', 1)), 1)
+                                items.append({
+                                    'combo_id': str(combo.id),
+                                    'combo_name': combo.name,
+                                    'quantity': qty,
+                                    'unit_price': float(combo.price),
+                                    'total': round(float(combo.price) * qty, 2),
+                                    'group_selections': it.get('group_selections') or {},
+                                })
+                                continue
                             p = _SP.objects.get(id=it['product_id'])
                             qty = int(it.get('quantity', 1))
                             up = float(it.get('unit_price') or float(p.preco_vigente()))
-                            items.append({
+                            linha = {
                                 'product_id': str(p.id),
                                 'product_name': p.name,
                                 'quantity': qty,
                                 'unit_price': up,
                                 'total': round(up * qty, 2),
-                            })
+                            }
+                            # O sabor vem junto: sem ele "2x Molho" não diz qual.
+                            sabor = (
+                                p.variants.filter(id=it['variant_id']).first()
+                                if it.get('variant_id') else None
+                            )
+                            if sabor is not None:
+                                linha['variant_id'] = str(sabor.id)
+                                linha['product_name'] = f"{p.name} {sabor.name}"
+                            items.append(linha)
                         except Exception:
                             pass
                     if items:
@@ -1642,15 +1731,27 @@ class LangchainService:
                 if sessao:
                     data = dict(sessao.cart_data or {})
                     items = cart.get('items', [])
-                    if items:
-                        data['pending_items'] = [
-                            {
+                    # Antes a linha de combo (sem product_id) estourava KeyError
+                    # e NENHUM item chegava ao pedido. Combo vai no formato que a
+                    # montagem por botões já grava (montagem_de_combo):
+                    # {combo_id, quantity, group_selections}.
+                    pendentes = []
+                    for it in items:
+                        if it.get('combo_id'):
+                            pendentes.append({
+                                'combo_id': it['combo_id'],
+                                'quantity': it['quantity'],
+                                'group_selections': it.get('group_selections') or {},
+                            })
+                        elif it.get('product_id'):
+                            pendentes.append({
                                 'product_id': it['product_id'],
+                                **({'variant_id': it['variant_id']} if it.get('variant_id') else {}),
                                 'quantity': it['quantity'],
                                 'unit_price': it.get('unit_price', 0),
-                            }
-                            for it in items
-                        ]
+                            })
+                    if pendentes:
+                        data['pending_items'] = pendentes
                     else:
                         data.pop('pending_items', None)
                     if cart.get('delivery_address'):
@@ -1666,29 +1767,40 @@ class LangchainService:
                 logger.exception('[agent cart] não sincronizou com a sessão do pedido')
 
         @tool
-        def adicionar_ao_carrinho(produto_nome: str, quantidade: int = 1) -> str:
+        def adicionar_ao_carrinho(produto_nome: str, quantidade: int = 1, opcao: str = "") -> str:
             """
             Adiciona um produto ao carrinho do cliente pelo nome.
+            `opcao` é o SABOR/OPÇÃO quando o produto tem variações (ex.: produto "Molho",
+            opcao "Mostarda e mel"). Passe sempre o sabor que o cliente pediu — sem ele,
+            produto com sabores não entra. Item extra é uma chamada à parte (ex.: salada
+            + 2 molhos = duas chamadas).
             Retorna confirmação com nome do produto, preço unitário e subtotal do carrinho.
             Use esta ferramenta quando o cliente quiser pedir um item.
             """
             if not store:
                 return "Loja não disponível."
             try:
-                import unicodedata
-
-                def _norm(s: str) -> str:
-                    return unicodedata.normalize("NFD", s).encode("ascii", "ignore").decode().lower()
-
                 from apps.stores.models import StoreProduct
-                all_prods = (
-                    StoreProduct.objects
-                    .filter(store=store, is_active=True)
+                all_prods = list(
+                    StoreProduct.disponiveis(store)
                     .exclude(tags__contains=["ingrediente"])
                     .select_related("category")
                 )
-                nq = _norm(produto_nome)
-                matches = [p for p in all_prods if nq in _norm(p.name)]
+                _norm = self._slug_compare
+                nq = _norm(produto_nome).strip()
+                matches = [p for p in all_prods if nq and nq in _norm(p.name)]
+                sabor_no_nome = False
+                if not matches:
+                    # "molho de mostarda com mel": o produto é "Molho" e o resto
+                    # é o sabor. Casa o produto cujas palavras estão todas na frase.
+                    palavras = self._palavras(produto_nome)
+                    matches = [
+                        p for p in all_prods
+                        if self._palavras(p.name) and self._palavras(p.name) <= palavras
+                    ]
+                    matches.sort(key=lambda p: -len(self._palavras(p.name)))
+                    matches = matches[:1]
+                    sabor_no_nome = bool(matches)
                 if not matches:
                     return f"Produto '{produto_nome}' não encontrado no cardápio."
 
@@ -1700,7 +1812,7 @@ class LangchainService:
                 # ganhava: "camarão" virava o Combo Camarão de R$ 124,70 em vez
                 # da Magnifico Camarão de R$ 36,74 (medido 28/09). Quem
                 # escolhe é o cliente.
-                if _norm(product.name) != nq and len(matches) > 1:
+                if not sabor_no_nome and _norm(product.name) != nq and len(matches) > 1:
                     nomes = ", ".join(f"{p.name} (R$ {p.preco_vigente()})" for p in matches[:5])
                     return (
                         f"'{produto_nome}' casa com mais de um produto — NÃO adicione. "
@@ -1720,28 +1832,62 @@ class LangchainService:
                         f"{product.name} está SEM ESTOQUE agora — não adicione."
                         f"{sugestao}"
                     )
+
+                # Sabor (variante). 18/12: "2 molhos mostarda e mel" virava
+                # "2x Molho" e a cozinha não sabia qual mandar.
+                variante = None
+                sabores = list(product.variants.filter(is_active=True).order_by('name'))
+                if sabores:
+                    texto_do_sabor = opcao or (produto_nome if (sabor_no_nome or nq != _norm(product.name)) else "")
+                    variante = self._resolver_variante(sabores, texto_do_sabor)
+                    if variante is None and not texto_do_sabor and len(sabores) == 1:
+                        variante = sabores[0]
+                    if variante is None:
+                        lista = ", ".join(v.name for v in sabores)
+                        pedido = f" ('{opcao}' não existe)" if opcao else ""
+                        return (
+                            f"{product.name} tem sabores{pedido} — NÃO adicione sem o sabor. "
+                            f"Pergunte ao cliente qual: {lista}."
+                        )
+
+                if variante is not None:
+                    preco = variante.preco_vigente()
+                    nome_da_linha = f"{product.name} {variante.name}"
+                else:
+                    preco = product.preco_vigente()
+                    nome_da_linha = product.name
+
                 cart = _get_cart()
                 items = cart["items"]
+                variant_id = str(variante.id) if variante is not None else ""
 
-                # Verifica se já está no carrinho
-                existing = next((i for i in items if i["product_id"] == str(product.id)), None)
+                # Mesma linha = mesmo produto E mesmo sabor.
+                existing = next(
+                    (i for i in items
+                     if i.get("product_id") == str(product.id)
+                     and (i.get("variant_id") or "") == variant_id),
+                    None,
+                )
                 if existing:
                     existing["quantity"] += quantidade
-                    existing["total"] = float(product.preco_vigente()) * existing["quantity"]
+                    existing["total"] = float(preco) * existing["quantity"]
                 else:
-                    items.append({
+                    linha = {
                         "product_id": str(product.id),
-                        "product_name": product.name,
+                        "product_name": nome_da_linha,
                         "quantity": quantidade,
-                        "unit_price": float(product.preco_vigente()),
-                        "total": float(product.preco_vigente()) * quantidade,
-                    })
+                        "unit_price": float(preco),
+                        "total": float(preco) * quantidade,
+                    }
+                    if variant_id:
+                        linha["variant_id"] = variant_id
+                    items.append(linha)
                 cart["items"] = items
                 _save_cart(cart)
 
                 cart_total = sum(i["total"] for i in items)
                 return (
-                    f"✓ {quantidade}x {product.name} (R$ {product.preco_vigente()} cada) adicionado.\n"
+                    f"✓ {quantidade}x {nome_da_linha} (R$ {preco} cada) adicionado.\n"
                     f"Carrinho: {len(items)} item(ns) | Total: R$ {cart_total:.2f}"
                 )
             except Exception as exc:
@@ -1757,7 +1903,11 @@ class LangchainService:
             items = cart.get("items", [])
             if not items:
                 return "Carrinho vazio."
-            lines = [f"• {i['quantity']}x {i['product_name']} — R$ {i['total']:.2f}" for i in items]
+            # Linha de combo tem `combo_name`, não `product_name` (KeyError até 18/12).
+            lines = [
+                f"• {i['quantity']}x {i.get('product_name') or i.get('combo_name') or 'item'} — R$ {i['total']:.2f}"
+                for i in items
+            ]
             cart_total = sum(i["total"] for i in items)
             lines.append(f"TOTAL: R$ {cart_total:.2f}")
             return "\n".join(lines)
@@ -1774,7 +1924,10 @@ class LangchainService:
             items = cart.get("items", [])
             nq = _norm(produto_nome)
             original_len = len(items)
-            cart["items"] = [i for i in items if nq not in _norm(i["product_name"])]
+            cart["items"] = [
+                i for i in items
+                if nq not in _norm(i.get("product_name") or i.get("combo_name") or "")
+            ]
             if len(cart["items"]) == original_len:
                 return f"'{produto_nome}' não está no carrinho."
             _save_cart(cart)

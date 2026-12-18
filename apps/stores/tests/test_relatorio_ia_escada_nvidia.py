@@ -32,9 +32,11 @@ from apps.agents.runtime import modelos
 from apps.stores.services import ai_insights
 
 # 03/out/2026: o super-120b morreu (410). A escada medida virou ultra → gpt-oss-20b.
+# 18/dez/2026: gpt-oss-20b morreu (410) e o ultra pendurou >60 s; o
+# nemotron-3.5-super-vl respondeu em 0,8 s e virou o primeiro degrau.
 # Os nomes PRIMEIRO/SEGUNDO seguem o lugar na escada, não o modelo.
-PRIMEIRO = 'nvidia/nemotron-3-ultra-550b-a55b'
-SEGUNDO = 'openai/gpt-oss-20b'
+PRIMEIRO = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+SEGUNDO = 'nvidia/nemotron-3-ultra-550b-a55b'
 
 JSON_BOM = '{"blocos":[{"tipo":"resultado","titulo":"Ontem","texto":"3 pedidos."}]}'
 

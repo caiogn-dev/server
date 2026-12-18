@@ -14,6 +14,10 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+#: Teto da classificação por LLM. Medido 18/12: o super-vl com raciocínio
+#: desligado responde em 0,8 s; acima disto o provedor está pendurado.
+PRAZO_DA_CLASSIFICACAO_S = 8
+
 # Type alias for intent data
 IntentData = Dict[str, Any]
 
@@ -343,16 +347,27 @@ Responda APENAS com o nome da intenção em inglês minúsculo."""),
             # troca precisa acontecer AQUI e não só no `.env` porque o env de
             # produção mora assado na imagem: em 26/ago/2026 ele continuou
             # apontando para o llama-3.1-70b depois do 410 Gone dele.
-            from apps.agents.runtime.modelos import modelo_vivo
+            from apps.agents.runtime.modelos import corpo_extra_do_modelo, modelo_vivo
             model_name = modelo_vivo(getattr(settings, 'NVIDIA_MODEL_NAME', ''))
-            
+
+            # Prazo curto e sem segunda tentativa: classificar é rápido ou não
+            # é. 18/12 (Kellen): sem timeout, esperou 24–53 s o ultra pendurado
+            # para devolver UMA palavra, e a conversa estourou os 90 s. Estourou
+            # aqui, a mensagem segue como UNKNOWN — com IA ligada, vai direto ao
+            # atendente, que é quem responde de qualquer jeito.
             model = ChatOpenAI(
                 model=model_name,
                 base_url=getattr(settings, 'NVIDIA_API_BASE_URL', "https://integrate.api.nvidia.com/v1"),
                 api_key=nvidia_key,
                 temperature=0.1,  # Leve criatividade mas controlada
-                max_tokens=100    # Limita respostas longas
+                max_tokens=100,   # Limita respostas longas
+                timeout=PRAZO_DA_CLASSIFICACAO_S,
+                max_retries=0,
             )
+            # Raciocínio ligado come o prazo antes da palavra sair.
+            extra = corpo_extra_do_modelo(model_name)
+            if extra:
+                model = model.bind(extra_body=extra)
             
             chain = prompt | model
             result = chain.invoke({"message": message[:500]})  # Limita tamanho

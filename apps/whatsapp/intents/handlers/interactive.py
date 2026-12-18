@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from apps.stores.models import StoreProduct
 
-from .base import HandlerResult, IntentHandler, pedido_de_localizacao
+from .base import HandlerResult, IntentHandler, nome_e_preco_do_item, pedido_de_localizacao
 from .catalog import MenuRequestHandler
 from .fallback import HumanHandoffHandler
 from .order import CancelOrderHandler, TrackOrderHandler
@@ -856,8 +856,9 @@ class InteractiveReplyHandler(IntentHandler):
             pr = products.get(str(it.get('product_id')))
             if not pr:
                 continue
-            total += qty * float(pr.preco_vigente())
-            lines.append(f"• {qty}x {pr.name} — {moeda(qty * float(pr.preco_vigente()))}")
+            nome, preco = nome_e_preco_do_item(pr, it)
+            total += qty * float(preco)
+            lines.append(f"• {qty}x {nome} — {moeda(qty * float(preco))}")
 
         return (
             "🛒 *Seu pedido até agora:*\n"

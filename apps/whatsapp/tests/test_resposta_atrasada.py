@@ -65,6 +65,23 @@ def test_nao_duplica_quando_o_fallback_ja_respondeu(servico):
     envio.delay.assert_not_called()
 
 
+def test_resposta_generica_atrasada_nao_toma_o_lugar_do_agente(servico):
+    """18/12, Kellen: o orquestrador estourou o tempo e, atrasado, só tinha o
+    genérico "Como posso te ajudar? 👇". Ele saiu e marcou a mensagem como
+    respondida — e a resposta de verdade do agente reserva ("a Especial Filé já
+    vem com 1 molho...") foi descartada como duplicata."""
+    from apps.automation.services.unified_service import RESPOSTA_GENERICA
+    msg = _mensagem(processed=False)
+    resposta = UnifiedResponse(content=RESPOSTA_GENERICA, source=ResponseSource.FALLBACK)
+
+    with patch('apps.whatsapp.tasks.send_agent_response') as envio, \
+         patch.object(WebhookService, '_mark_processed_by_agent') as marca:
+        servico._enviar_resposta_atrasada(_evento(), msg, resposta)
+
+    envio.delay.assert_not_called()
+    marca.assert_not_called()
+
+
 def test_ignora_resposta_vazia(servico):
     msg = _mensagem(processed=False)
 

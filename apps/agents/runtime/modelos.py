@@ -69,6 +69,10 @@ MODELOS_APOSENTADOS = frozenset({
     # 410 Gone: "reached its end of life on 2026-10-03T09:00:00Z" (medido
     # 03/out/2026). Era o padrão; os dois agentes e o env apontavam para ele.
     'nvidia/nemotron-3-super-120b-a12b',
+    # 410 Gone medido do container de produção em 18/dez/2026 (2/2). Era o
+    # segundo degrau: com o ultra pendurado no mesmo dia, a escada ficou sem
+    # chão e o robô da Cê respondeu "Como posso te ajudar? 👇" no meio do pedido.
+    'openai/gpt-oss-20b',
 })
 
 #: Ordem de preferência, MEDIDA — não escolhida pelo nome. Medição de
@@ -103,11 +107,25 @@ MODELOS_APOSENTADOS = frozenset({
 #:
 #: O ultra sobe para segundo: o gpt-oss-20b não cabe no orçamento do painel
 #: (20 s) e devolveu content vazio — como segundo degrau ele era decorativo.
+#: Remedição de 18/dez/2026, do container de produção (pergunta curta, 2x
+#: cada; e o pedido real da Kellen com ferramentas):
+#:
+#:   nvidia/nemotron-3-ultra-550b-a55b       timeout >60 s 2/2 (era o padrão)
+#:   openai/gpt-oss-20b                      410 Gone 2/2
+#:   nvidia/nemotron-3.5-super-vl-120b-a12b  0,8 s 2/2; com ferramentas 4,9–7,9 s
+#:                                           e acerta salada + "2 molhos mostarda
+#:                                           e mel" com o sabor (2/2)
+#:   nvidia/nemotron-3.5-lightning-30b-a3b   0,6 s (classifica; JSON 0/3 em out)
+#:   moonshotai/kimi-k3.1-pro                503 / vazio, 16–26 s
+#:   z-ai/glm-5.3-flash                      timeout >60 s 2/2
+#:   qwen/qwen4-35b-a3b                      vazio 2/2
+#:   nemotron-3.5-decision-8b, gemma-3-12b   404 (listados!)
 PREFERENCIA = (
-    # 03/out/2026: o super-120b morreu (410). O ultra respondeu em 1,2 s num
-    # pedido curto e já era o segundo degrau medido.
+    # 18/dez/2026: o ultra pendurou e o gpt-oss-20b morreu no mesmo dia. O
+    # super-vl já lia as fotos do robô desde 14/12 (2,1 s) e foi o único
+    # rápido que acertou o pedido com sabor.
+    'nvidia/nemotron-3.5-super-vl-120b-a12b',
     'nvidia/nemotron-3-ultra-550b-a55b',
-    'openai/gpt-oss-20b',
 )
 
 #: O primeiro da preferência. Existe como nome próprio porque muito código
@@ -118,7 +136,12 @@ MODELO_PADRAO = PREFERENCIA[0]
 #: raciocínio consome o orçamento de `max_tokens` ANTES da resposta e o JSON
 #: chega truncado — medido: JSON quebrado a 10s ligado, 4/4 válidos a 3,7s
 #: desligado.
-FAMILIAS_COM_RACIOCINIO = ('nemotron-3-nano', 'nemotron-3-super', 'nemotron-3-ultra')
+#: A família 3.5 também raciocina: com raciocínio e poucos tokens a resposta
+#: vem vazia (medido no robô que lê foto, 14/12). `thinking: False` desliga nas
+#: duas famílias (18/12: 65 tokens e 2 s, contra 350–390 e 5–8 s ligado).
+FAMILIAS_COM_RACIOCINIO = (
+    'nemotron-3-nano', 'nemotron-3-super', 'nemotron-3-ultra', 'nemotron-3.5-',
+)
 
 
 def _buscar_catalogo() -> frozenset[str]:

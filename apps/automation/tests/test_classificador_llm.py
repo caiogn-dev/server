@@ -159,7 +159,11 @@ class TestModeloPequenoDeProposito:
     # 06/10: o llama-3.1-8b foi aposentado pela NVIDIA (410 Gone em toda
     # classificação). A regra continua — modelo PRÓPRIO e pequeno — com o
     # menor modelo vivo; a troca por ambiente vale para modelo que existe.
-    _CATALOGO = frozenset({'openai/gpt-oss-20b', 'nvidia/nemotron-3-ultra-550b-a55b', 'outro/modelo'})
+    # 18/12: o gpt-oss-20b também morreu (410) e o ultra pendura >60 s. O menor
+    # vivo e rápido medido é o super-vl (0,8 s com raciocínio desligado).
+    _CATALOGO = frozenset({
+        'nvidia/nemotron-3.5-super-vl-120b-a12b', 'nvidia/nemotron-3-ultra-550b-a55b', 'outro/modelo',
+    })
 
     def test_usa_modelo_proprio_e_nao_o_do_agente(self, db):
         with patch('apps.agents.runtime.modelos.catalogo_vivo', return_value=self._CATALOGO), \
@@ -170,7 +174,7 @@ class TestModeloPequenoDeProposito:
             }, clear=False):
                 ClassificadorNIM()._carregar()
 
-        assert fake.call_args.kwargs['model'] == 'openai/gpt-oss-20b'
+        assert fake.call_args.kwargs['model'] == 'nvidia/nemotron-3.5-super-vl-120b-a12b'
 
     def test_da_para_trocar_por_ambiente_sem_deploy(self, db):
         with patch('apps.agents.runtime.modelos.catalogo_vivo', return_value=self._CATALOGO), \
