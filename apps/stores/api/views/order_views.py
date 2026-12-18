@@ -210,6 +210,18 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
 
         return qs.order_by('-created_at')
     
+    # Janela que o resumo FORÇA para medir o período anterior com os mesmos
+    # filtros da URL (pagamento, canal, busca). `None` = vale a URL.
+    _janela_forcada = None
+
+    def _recorte_na_janela(self, inicio, fim):
+        """A lista que a tela mostraria, só que no período [inicio, fim]."""
+        self._janela_forcada = (inicio, fim)
+        try:
+            return self.filter_queryset(self.get_queryset())
+        finally:
+            self._janela_forcada = None
+
     def _filtrar_periodo(self, qs):
         """Recorta a lista pelo período pedido, no FUSO DA LOJA.
 
@@ -222,6 +234,20 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         colada e de campo de texto, e um 500 apaga a tela inteira, enquanto a
         lista completa é um resultado que o operador consegue corrigir.
         """
+        inicio, fim = self._janela_forcada or self._ler_periodo()
+
+        if inicio and fim:
+            # `range` inclui as duas pontas: quem pede "até hoje" quer as
+            # vendas de hoje, não até a meia-noite de ontem.
+            return qs.filter(created_at__date__range=(inicio, fim))
+        if inicio:
+            return qs.filter(created_at__date__gte=inicio)
+        if fim:
+            return qs.filter(created_at__date__lte=fim)
+        return qs
+
+    def _ler_periodo(self):
+        """(date_from, date_to) da URL; data inválida vira `None`."""
         from datetime import date as _date
 
         def _ler(nome):
@@ -234,18 +260,34 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                 logger.info('Período ignorado em %s: valor inválido %r', nome, bruto)
                 return None
 
-        inicio = _ler('date_from')
-        fim = _ler('date_to')
+        return _ler('date_from'), _ler('date_to')
 
-        if inicio and fim:
-            # `range` inclui as duas pontas: quem pede "até hoje" quer as
-            # vendas de hoje, não até a meia-noite de ontem.
-            return qs.filter(created_at__date__range=(inicio, fim))
-        if inicio:
-            return qs.filter(created_at__date__gte=inicio)
-        if fim:
-            return qs.filter(created_at__date__lte=fim)
-        return qs
+    @staticmethod
+    def _numeros_do_resumo(qs):
+        """Os números de um recorte, crus (Decimal/int), para mostrar e comparar."""
+        from apps.stores import metrics
+
+        resumo = metrics.resumo_de_lista(qs)
+        clientes = metrics.clientes_de_lista(qs)
+        return {
+            'pedidos': resumo['pedidos'],
+            'pedidos_faturados': resumo['pedidos_faturados'],
+            'faturamento': resumo['receita'],
+            'ticket_medio': resumo['ticket_medio'],
+            'cancelados': resumo['cancelados'],
+            'reembolsados': resumo['reembolsados'],
+            'cancelados_e_reembolsados': resumo['cancelados'] + resumo['reembolsados'],
+            **clientes,
+        }, resumo
+
+    @staticmethod
+    def _formatar_numeros(numeros):
+        """Dinheiro vira texto com 2 casas, como no resto do resumo."""
+        dinheiro = ('faturamento', 'ticket_medio')
+        return {
+            chave: (f'{valor:.2f}' if valor is not None else None) if chave in dinheiro else valor
+            for chave, valor in numeros.items()
+        }
 
     @action(detail=False, methods=['get'])
     def resumo(self, request):
@@ -258,10 +300,32 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         from apps.stores import metrics
 
         qs = self.filter_queryset(self.get_queryset())
-        resumo = metrics.resumo_de_lista(qs)
+        numeros, resumo = self._numeros_do_resumo(qs)
         ticket = resumo['ticket_medio']
 
+        # O mesmo recorte no período anterior, do mesmo tamanho. Só existe com
+        # período fechado: "desde 01/12" não tem "antes" do mesmo tamanho.
+        anterior = variacao = periodo_anterior = None
+        inicio, fim = self._ler_periodo()
+        if inicio and fim and inicio <= fim:
+            janela = metrics.janela_anterior(metrics.de_datas(inicio, fim))
+            numeros_antes, _ = self._numeros_do_resumo(
+                self._recorte_na_janela(janela.inicio, janela.fim)
+            )
+            anterior = self._formatar_numeros(numeros_antes)
+            variacao = {
+                chave: metrics.variacao_pct(numeros[chave], numeros_antes[chave])
+                for chave in numeros
+            }
+            periodo_anterior = {'de': janela.inicio.isoformat(), 'ate': janela.fim.isoformat()}
+
         return Response({
+            'clientes_unicos': numeros['clientes_unicos'],
+            'clientes_novos': numeros['clientes_novos'],
+            'com_cupom': numeros['com_cupom'],
+            'anterior': anterior,
+            'variacao': variacao,
+            'periodo_anterior': periodo_anterior,
             'pedidos': resumo['pedidos'],
             'cancelados': resumo['cancelados'],
             'reembolsados': resumo['reembolsados'],
@@ -287,6 +351,8 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                 'desconto_app': 'desconto bancado pelo app de entrega (99Food/iFood) — é venda da loja, mas não passa pelo caixa',
                 'por_pagamento': 'dinheiro recebido por forma de pagamento, com frete — confere com caixa e extrato',
                 'periodo': 'pela data de entrada do pedido, no fuso da loja',
+                'clientes_novos': 'primeira compra paga do cliente nesta loja caiu no período',
+                'anterior': 'o mesmo recorte (filtros e busca) no período do mesmo tamanho logo antes',
             },
         })
 

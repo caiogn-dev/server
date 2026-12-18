@@ -61,6 +61,7 @@ from .indicadores import (
     taxa_de_entrega,
 )
 from .series import (
+    clientes_de_lista,
     comparar_periodo,
     contagem_operacional,
     quebra_de_lista,
@@ -117,6 +118,7 @@ __all__ = [
     'top_produtos',
     'totais',
     'variacao_pct',
+    'clientes_de_lista',
     # vendas do período (relatório de Vendas, mesma régua do Histórico)
     'recorte_do_historico',
     'vendas_do_periodo',

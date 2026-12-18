@@ -15,7 +15,7 @@ não dá para confundir por acidente.
 """
 from decimal import Decimal
 
-from django.db.models import Q, Count, Sum
+from django.db.models import Q, Count, Min, Sum
 from django.db.models.functions import TruncDate, TruncMonth, TruncWeek
 
 from .definicoes import (
@@ -121,6 +121,59 @@ def resumo_de_lista(queryset, incluir_teste=False) -> dict:
         #
         # `None` sem venda: "ticket médio R$ 0,00" lê como venda de graça.
         'ticket_medio': (receita / pagos).quantize(Decimal('0.01')) if pagos else None,
+    }
+
+
+def clientes_de_lista(queryset, incluir_teste=False) -> dict:
+    """Quem comprou no recorte JÁ FILTRADO — a parte de clientes do resumo.
+
+    "Cliente" é `identidade_do_cliente()` (telefone, senão e-mail), a mesma
+    régua de `clientes_novos` da Visão geral; pedido sem os dois fica fora.
+
+    - `clientes_unicos`: identidades com pedido que faturou no recorte;
+    - `clientes_novos`: dessas, as que não tinham compra paga ANTES nesta
+      loja — a primeira compra paga de toda a história caiu no recorte;
+    - `com_cupom`: pedidos que faturaram com cupom.
+
+    Pedido cancelado não faz ninguém virar cliente antigo, e pedido de teste
+    do dono também não (os dois ficam fora de `pedidos_de_receita`).
+    """
+    from .indicadores import identidade_do_cliente
+
+    faturando = apenas_receita(queryset, incluir_teste=incluir_teste).order_by()
+    com_cupom = faturando.exclude(coupon_code='').count()
+
+    # `.order_by()` limpa o "-created_at" da lista: com ele, o GROUP BY
+    # agruparia por pedido e não por cliente.
+    primeira_no_recorte = dict(
+        faturando.annotate(_quem=identidade_do_cliente())
+        .exclude(_quem=None)
+        .values('_quem')
+        .annotate(primeira=Min('created_at'))
+        .values_list('_quem', 'primeira')
+    )
+    if not primeira_no_recorte:
+        return {'clientes_unicos': 0, 'clientes_novos': 0, 'com_cupom': com_cupom}
+
+    lojas = list(faturando.values_list('store_id', flat=True).distinct())
+    primeira_de_sempre = (
+        pedidos_de_receita(incluir_teste=incluir_teste)
+        .filter(store_id__in=lojas)
+        .annotate(_quem=identidade_do_cliente())
+        .filter(_quem__in=list(primeira_no_recorte))
+        .order_by()
+        .values('_quem')
+        .annotate(primeira=Min('created_at'))
+        .values_list('_quem', 'primeira')
+    )
+    novos = sum(
+        1 for quem, primeira in primeira_de_sempre
+        if primeira >= primeira_no_recorte[quem]
+    )
+    return {
+        'clientes_unicos': len(primeira_no_recorte),
+        'clientes_novos': novos,
+        'com_cupom': com_cupom,
     }
 
 
