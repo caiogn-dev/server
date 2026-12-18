@@ -170,3 +170,82 @@ class TestResumoComparado:
         d = _resumo(api, loja, **_semana())
 
         assert d['com_cupom'] == 1
+
+
+def _listar(api, loja, **params):
+    r = api.get('/api/v1/stores/orders/', {'store': loja.slug, 'page_size': 100, **params})
+    assert r.status_code == 200, r.content
+    d = r.json()
+    return d['results'] if isinstance(d, dict) and 'results' in d else d
+
+
+def _cliente(loja, nome):
+    return User.objects.create_user(username=f'{nome}-{loja.slug}', email=f'{nome}@x.com', password='x')
+
+
+@pytest.mark.django_db
+class TestSegmentoDePedido:
+    def test_com_cupom_filtra_a_lista(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, coupon_code='A')
+        _pedido(loja, 10, dias_atras=1, coupon_code='B')
+        _pedido(loja, 10, dias_atras=1)
+
+        assert len(_listar(api, loja, segmento='com_cupom')) == 2
+
+    def test_primeiro_pedido_e_a_primeira_compra_paga(self, api, loja):
+        primeiro = _pedido(loja, 10, dias_atras=5, fone='63911110000')
+        _pedido(loja, 10, dias_atras=1, fone='63911110000')
+        _pedido(loja, 10, dias_atras=6, fone='63911110000', status=StoreOrder.OrderStatus.CANCELLED)
+
+        ids = [p['id'] for p in _listar(api, loja, segmento='primeiro_pedido')]
+
+        assert ids == [str(primeiro.id)]
+
+    def test_vip_usa_a_regua_de_clientes(self, api, loja):
+        from apps.stores import metrics
+        from apps.stores.api.views.order_views import StoreCustomerViewSet
+
+        vip, quase = _cliente(loja, 'vip'), _cliente(loja, 'quase')
+        for i in range(metrics.PEDIDOS_VIP):
+            _pedido(loja, 10, dias_atras=i + 1, fone='63922220000', customer=vip)
+        for i in range(metrics.PEDIDOS_VIP - 1):
+            _pedido(loja, 10, dias_atras=i + 1, fone='63933330000', customer=quase)
+
+        assert len(_listar(api, loja, segmento='vip')) == metrics.PEDIDOS_VIP
+        assert StoreCustomerViewSet.PEDIDOS_VIP == metrics.PEDIDOS_VIP
+
+    def test_pedido_sem_cliente_fica_fora_de_primeiro_e_vip(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, fone='')
+
+        assert _listar(api, loja, segmento='primeiro_pedido') == []
+        assert _listar(api, loja, segmento='vip') == []
+
+    def test_segmento_desconhecido_e_ignorado(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, coupon_code='A')
+        _pedido(loja, 10, dias_atras=1)
+
+        assert len(_listar(api, loja, segmento='xpto')) == 2
+
+    def test_resumo_respeita_o_segmento(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, coupon_code='A')
+        _pedido(loja, 10, dias_atras=1, coupon_code='B')
+        _pedido(loja, 10, dias_atras=1)
+
+        assert _resumo(api, loja, segmento='com_cupom', **_semana())['pedidos'] == 2
+
+    def test_contagem_dos_segmentos_nao_herda_o_filtro(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, coupon_code='A', fone='63911110000')
+        _pedido(loja, 10, dias_atras=1, fone='63922220000')
+
+        sem = _resumo(api, loja, **_semana())['segmentos']
+        com = _resumo(api, loja, segmento='com_cupom', **_semana())['segmentos']
+
+        assert sem == com == {'primeiro_pedido': 2, 'com_cupom': 1, 'vip': 0}
+
+    def test_contagem_dos_segmentos_respeita_a_busca(self, api, loja):
+        _pedido(loja, 10, dias_atras=1, coupon_code='A', nome='Marinete Souza')
+        _pedido(loja, 10, dias_atras=1, coupon_code='B', nome='Raylane Lima')
+
+        d = _resumo(api, loja, search='marinete', **_semana())
+
+        assert d['segmentos']['com_cupom'] == 1

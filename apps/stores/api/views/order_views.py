@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Q, Sum, Count, Func, F, Value, CharField
 from django.utils import timezone
-from apps.stores.metrics import inicio_do_dia
+from apps.stores.metrics import PEDIDOS_VIP as _PEDIDOS_VIP, inicio_do_dia
 from datetime import timedelta
 
 from apps.stores.models import Store, StoreOrder, StoreOrderItem, StoreCustomer, StoreProduct
@@ -142,6 +142,11 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
             qs = qs.exclude(source__in=FONTES_FORA_DO_HISTORICO)
 
+        # Atalhos do Histórico (1º pedido · com cupom · VIP). Só na lista e no
+        # resumo; o resumo liga `_sem_segmento` para contar cada atalho.
+        if self.action in ('list', 'resumo') and not self._sem_segmento:
+            qs = self._aplicar_segmento(qs, self.request.query_params.get('segmento'))
+
         # O quadro de pedidos mostra o que está em aberto (de qualquer dia) e os
         # entregues de HOJE. Sem este recorte a tela baixava os 500 mais
         # recentes (~570 KB) e descartava o histórico no navegador — 182 vezes,
@@ -210,6 +215,58 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
 
         return qs.order_by('-created_at')
     
+    SEGMENTOS_DE_PEDIDO = ('primeiro_pedido', 'com_cupom', 'vip')
+    _sem_segmento = False
+
+    def _aplicar_segmento(self, qs, segmento):
+        """Recorta pelo atalho do Histórico; atalho desconhecido não filtra.
+
+        - `com_cupom`: pedido com cupom;
+        - `primeiro_pedido`: a primeira compra PAGA do cliente nesta loja —
+          cliente = telefone, senão e-mail (régua de "clientes novos");
+        - `vip`: cliente com `PEDIDOS_VIP` ou mais pedidos pagos na loja — a
+          mesma régua da aba VIP de Clientes (pela conta do cliente).
+        """
+        from django.db.models import Exists, OuterRef, Subquery
+        from apps.stores.metrics import apenas_receita, pedidos_de_receita
+        from apps.stores.metrics.indicadores import identidade_do_cliente
+
+        if segmento == 'com_cupom':
+            return qs.exclude(coupon_code='')
+        if segmento == 'vip':
+            pagos_do_cliente = (
+                pedidos_de_receita()
+                .filter(store=OuterRef('store_id'), customer=OuterRef('customer_id'))
+                .order_by()
+                .values('customer')
+                .annotate(n=Count('id'))
+                .values('n')[:1]
+            )
+            return (
+                qs.annotate(_pagos_do_cliente=Subquery(pagos_do_cliente))
+                .filter(_pagos_do_cliente__gte=_PEDIDOS_VIP)
+            )
+        if segmento == 'primeiro_pedido':
+            pago_antes = (
+                pedidos_de_receita()
+                .filter(store=OuterRef('store_id'), created_at__lt=OuterRef('created_at'))
+                .annotate(_quem_antes=identidade_do_cliente())
+                .filter(_quem_antes=OuterRef('_quem'))
+            )
+            return apenas_receita(
+                qs.annotate(_quem=identidade_do_cliente()).exclude(_quem=None)
+            ).filter(~Exists(pago_antes))
+        return qs
+
+    def _contar_segmentos(self):
+        """Quantos pedidos cada atalho mostraria no recorte da tela SEM atalho."""
+        self._sem_segmento = True
+        try:
+            base = self.filter_queryset(self.get_queryset())
+        finally:
+            self._sem_segmento = False
+        return {nome: self._aplicar_segmento(base, nome).count() for nome in self.SEGMENTOS_DE_PEDIDO}
+
     # Janela que o resumo FORÇA para medir o período anterior com os mesmos
     # filtros da URL (pagamento, canal, busca). `None` = vale a URL.
     _janela_forcada = None
@@ -326,6 +383,7 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             'anterior': anterior,
             'variacao': variacao,
             'periodo_anterior': periodo_anterior,
+            'segmentos': self._contar_segmentos(),
             'pedidos': resumo['pedidos'],
             'cancelados': resumo['cancelados'],
             'reembolsados': resumo['reembolsados'],
@@ -1546,7 +1604,7 @@ class StoreCustomerViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
     DIAS_ATIVO = 30
     DIAS_RISCO = 45
     # Mesma régua do `perfil` no serializer (novo 0–1 · ocasional 2–4 · vip 5+).
-    PEDIDOS_VIP = 5
+    PEDIDOS_VIP = _PEDIDOS_VIP
 
     def _filtros_dos_segmentos(self):
         """Um `Q` por segmento — a mesma definição serve ao filtro da lista e
