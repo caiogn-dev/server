@@ -240,7 +240,7 @@ class TestSegmentoDePedido:
         sem = _resumo(api, loja, **_semana())['segmentos']
         com = _resumo(api, loja, segmento='com_cupom', **_semana())['segmentos']
 
-        assert sem == com == {'primeiro_pedido': 2, 'com_cupom': 1, 'vip': 0}
+        assert sem == com == {'todos': 2, 'primeiro_pedido': 2, 'com_cupom': 1, 'vip': 0}
 
     def test_contagem_dos_segmentos_respeita_a_busca(self, api, loja):
         _pedido(loja, 10, dias_atras=1, coupon_code='A', nome='Marinete Souza')

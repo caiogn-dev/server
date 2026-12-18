@@ -265,7 +265,11 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             base = self.filter_queryset(self.get_queryset())
         finally:
             self._sem_segmento = False
-        return {nome: self._aplicar_segmento(base, nome).count() for nome in self.SEGMENTOS_DE_PEDIDO}
+        # `todos` vem junto: com um atalho ligado, `pedidos` do resumo já é o
+        # recorte, e a aba "Todos" precisa do total sem atalho.
+        contagem = {'todos': base.count()}
+        contagem.update({nome: self._aplicar_segmento(base, nome).count() for nome in self.SEGMENTOS_DE_PEDIDO})
+        return contagem
 
     # Janela que o resumo FORÇA para medir o período anterior com os mesmos
     # filtros da URL (pagamento, canal, busca). `None` = vale a URL.
