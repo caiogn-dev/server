@@ -116,6 +116,17 @@ class TestResumoComparado:
         assert d['anterior']['faturamento'] == '0.00'
         assert d['variacao']['faturamento'] is None
 
+    def test_ticket_sem_venda_nao_e_queda_de_100(self, api, loja):
+        # Ticket é razão: sem venda no período, ele não existe — não é zero.
+        # Antes saía "▼ 100%" em vermelho no Hoje antes do primeiro pedido.
+        _pedido(loja, 80, dias_atras=9)
+
+        d = _resumo(api, loja, **_semana())
+
+        assert d['ticket_medio'] is None
+        assert d['variacao']['ticket_medio'] is None
+        assert d['variacao']['faturamento'] == -100.0
+
     def test_periodo_invertido_nao_compara(self, api, loja):
         hoje = hoje_local()
         d = _resumo(api, loja, date_from=hoje.isoformat(), date_to=(hoje - timedelta(days=6)).isoformat())

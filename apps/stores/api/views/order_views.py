@@ -378,6 +378,10 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                 chave: metrics.variacao_pct(numeros[chave], numeros_antes[chave])
                 for chave in numeros
             }
+            # Ticket é razão: sem venda num dos lados ele não existe, e o
+            # `variacao_pct` lê ausente como zero (−100%, alarme falso no Hoje).
+            if numeros['ticket_medio'] is None or numeros_antes['ticket_medio'] is None:
+                variacao['ticket_medio'] = None
             periodo_anterior = {'de': janela.inicio.isoformat(), 'ate': janela.fim.isoformat()}
 
         return Response({
