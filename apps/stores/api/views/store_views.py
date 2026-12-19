@@ -74,6 +74,11 @@ class StoreViewSet(viewsets.ModelViewSet):
         # Sem atalho de superuser: accessible_store_ids é a fonte única e só
         # devolve loja com vínculo. Ver test_superuser_nao_ve_loja_de_cliente.
         qs = Store.objects.filter(id__in=accessible_store_ids(user))
+        # O StoreSerializer lê banners, whatsapp_account e automation_profile
+        # de cada loja: sem isto eram 1+ query por loja na listagem.
+        qs = qs.select_related(
+            'whatsapp_account', 'automation_profile',
+        ).prefetch_related('banners')
         return _annotate_store_counts(qs)
     
     def get_object(self):
