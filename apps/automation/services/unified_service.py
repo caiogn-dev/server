@@ -192,6 +192,36 @@ class UnifiedService:
             metadata={'intent': 'bot_order_disabled'},
         )
 
+    def _resposta_a_aviso_de_pedido(self, texto: str) -> Optional['UnifiedResponse']:
+        """Fecho no jeito do dono para agradecimento; silêncio para o resto; None segue o pipeline."""
+        from apps.whatsapp.intents.confirmacao_de_aviso import (
+            FECHO_DO_AGRADECIMENTO, agradece, eh_so_confirmacao, o_que_o_robo_disse_por_ultimo,
+        )
+        if not eh_so_confirmacao(texto) or self._no_meio_do_pedido():
+            return None
+        ultima = o_que_o_robo_disse_por_ultimo(self.conversation)
+        if ultima is None:
+            return None
+        if ultima == 'aviso' and agradece(texto):
+            logger.info(
+                '[unified] agradecimento ao aviso do pedido — fecho do dono',
+                extra={'unified.source': 'handler', 'unified.intent': 'confirmacao_de_aviso'},
+            )
+            return UnifiedResponse(
+                content=FECHO_DO_AGRADECIMENTO,
+                source=ResponseSource.HANDLER,
+                metadata={'intent': 'confirmacao_de_aviso'},
+            )
+        logger.info(
+            '[unified] confirmação ao aviso do pedido — sem resposta',
+            extra={'unified.source': 'suppressed', 'unified.intent': 'confirmacao_de_aviso'},
+        )
+        return UnifiedResponse(
+            content='',
+            source=ResponseSource.SUPPRESSED,
+            metadata={'suppressed': True, 'reason': 'confirmacao_de_aviso'},
+        )
+
     def _suppressed(self, reason: str) -> 'UnifiedResponse':
         logger.info(
             '[unified] restricted mode: suprimido (%s)', reason,
@@ -1177,6 +1207,16 @@ class UnifiedService:
             and travou_no_pedido(normalized) and self._no_meio_do_pedido()
         )
         _early_human = _early_human or _early_travou or _early_bravo or _early_robo
+
+        # Resposta curta a aviso de pedido ("Ok" ao "em preparo", "Beleza" ao
+        # "entregador chegando", "Sim. Obrigado" ao "Bom apetite!") não abre
+        # conversa nova (21/12, Bethoven: menu, "Qual seria o pedido hoje?" e
+        # a IA oferecendo cardápio). Quem está no meio de um pedido novo fica
+        # de fora: lá o "sim" pode ser resposta à pergunta do checkout.
+        if not _early_cancel and not _early_human:
+            resposta_ao_aviso = self._resposta_a_aviso_de_pedido(normalized)
+            if resposta_ao_aviso is not None:
+                return resposta_ao_aviso
         # Combo em montagem: "1, 3, 5" só faz sentido para quem perguntou os
         # sabores. Vem ANTES da detecção de intenção porque um número solto não
         # casa com nada e cairia em UNKNOWN — o cliente responderia a pergunta
