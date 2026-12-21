@@ -136,6 +136,22 @@ class ChannelsReportTest(AnalyticsReportsBase):
         self.assertEqual(by_del['pickup']['orders'], 1)
 
 
+    def test_app_de_entrega_traz_o_total_com_frete_ao_lado_da_venda(self):
+        # 18/12: o dono comparou o relatório do iFood (R$ 13.129,89) com o painel
+        # (R$ 10.899,19). A diferença era o frete — a venda segue sem ele, e a
+        # linha do app mostra também o número que bate com o relatório do app.
+        self.order(total='110.00', source='ifood', delivery_fee=Decimal('10.00'),
+                   platform_discount=Decimal('5.00'), delivery_method='delivery')
+        self.order(total='50.00', source='ifood', delivery_fee=Decimal('0.00'), delivery_method='pickup')
+        self.order(total='40.00', delivery_fee=Decimal('8.00'), delivery_method='delivery')  # web
+        resp = self._get('channels/')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        por_canal = {r['channel']: r for r in resp.data['by_source']}
+        # venda = total − frete + desconto do app = (110 − 10 + 5) + 50
+        self.assertAlmostEqual(float(por_canal['ifood']['revenue']), 155.0)
+        self.assertAlmostEqual(float(por_canal['ifood']['total_no_app']), 165.0)
+        self.assertNotIn('total_no_app', por_canal['web'])
+
 class GeographyReportTest(AnalyticsReportsBase):
     def test_neighborhoods_bands_points(self):
         self.order(

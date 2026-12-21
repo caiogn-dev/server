@@ -168,6 +168,9 @@ def _map_channel(source):
     return 'web'
 
 
+APPS_DE_ENTREGA = ('ifood', '99food')
+
+
 class ChannelsReportView(BaseAnalyticsView):
     """Mix por canal (bot/web/PDV), forma de pagamento e entrega/retirada."""
 
@@ -178,16 +181,18 @@ class ChannelsReportView(BaseAnalyticsView):
         qs = self.paid_orders(store, start, end)
 
         # Coluna `source` (BI Fase 2) — indexada; '' só em legado sem backfill
-        by_channel = defaultdict(lambda: {'orders': 0, 'revenue': Decimal('0')})
+        by_channel = defaultdict(lambda: {'orders': 0, 'revenue': Decimal('0'), 'frete': Decimal('0')})
         # Venda sem frete (repasse ao entregador) — metrics.valor_de_venda.
         vendas = qs.annotate(_venda=valor_de_venda())
-        for source, metadata_source, total in vendas.values_list('source', 'metadata__source', '_venda'):
+        for source, metadata_source, total, frete in vendas.values_list(
+                'source', 'metadata__source', '_venda', 'delivery_fee'):
             channel = source or _map_channel(metadata_source)
             if channel == 'whatsapp':
                 channel = 'bot'  # nome do canal na API/painel
             bucket = by_channel[channel]
             bucket['orders'] += 1
             bucket['revenue'] += total or Decimal('0')
+            bucket['frete'] += frete or Decimal('0')
 
         def channel_rows():
             rows = []
@@ -198,7 +203,15 @@ class ChannelsReportView(BaseAnalyticsView):
                     'revenue': _round2(agg['revenue']),
                     'avg_ticket': _round2(agg['revenue'] / agg['orders']) if agg['orders'] else 0,
                 }
+                if channel in APPS_DE_ENTREGA:
+                    # O relatório do app soma o frete; a venda do painel não
+                    # (frete é repasse ao entregador). As duas lado a lado: o
+                    # dono confere com o app sem mudar a régua da venda (18/12).
+                    row['total_no_app'] = _round2(agg['revenue'] + agg['frete'])
                 if channel == '99food':
+                    from apps.stores.services.repasse_99_api import bloqueio
+                    if bloqueio(store):
+                        row['repasse_bloqueado'] = True
                     # Venda de cardápio já está em `revenue`; aqui o que a 99
                     # bancou, o que ela ficou e o que caiu na conta.
                     from apps.stores.services.repasse_99 import resumo_de_pedidos

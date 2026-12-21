@@ -842,7 +842,10 @@ def conciliar_repasse_da_99(dia: str | None = None):
         except (pedidos_da_99.ErroDa99, requests.RequestException) as exc:
             logger.warning('99food: repasse de %s até %s não veio: %s', loja.slug, alvo, exc)
             resumo[loja.slug] = {'erro': str(exc)[:300]}
+            if isinstance(exc, pedidos_da_99.ErroDa99):
+                repasse_99_api.marcar_bloqueio(loja, str(exc))
             continue
+        repasse_99_api.limpar_bloqueio(loja)
         resumo[loja.slug] = len(resultado['conciliados'])
         if resultado['sem_pedido'] or resultado['divergentes']:
             logger.info('99food: repasse de %s: %s sem pedido, %s com venda divergente', loja.slug,

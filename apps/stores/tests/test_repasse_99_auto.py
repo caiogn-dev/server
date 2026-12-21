@@ -206,6 +206,19 @@ class ApiFinanceiraTests(Base):
         self.assertEqual(por_pedido['111'].data, date(2026, 11, 6))
 
 
+    @mock.patch.object(repasse_99_api.requests, 'post')
+    def test_lancamentos_consultam_a_loja_e_cada_marca_da_rede(self, post, *_):
+        # As marcas da Agrião têm shop_id próprio na 99 (rede_99). Consultar só o
+        # código da loja deixava de fora todo pedido das marcas.
+        self.store.metadata = {p99.CHAVE_DA_REDE: ['marca-1', 'marca-2']}
+        self.store.save(update_fields=['metadata'])
+        post.side_effect = lambda url, **kw: _token() if 'signIn' in url else _pagina(
+            [_lancamento(kw['json']['acceptor_code'], 1, 100, 70)])
+        itens = repasse_99_api.lancamentos(self.store, date(2026, 12, 1), date(2026, 12, 7))
+        consultados = [c.kwargs['json']['acceptor_code'] for c in post.call_args_list if 'signIn' not in c.args[0]]
+        self.assertEqual(consultados, ['ce-saladas', 'marca-1', 'marca-2'])
+        self.assertEqual([i['orderId'] for i in itens], ['ce-saladas', 'marca-1', 'marca-2'])
+
 @override_settings(**CREDENCIAIS)
 class ConciliacaoDiariaTests(Base):
     def setUp(self):
@@ -277,6 +290,22 @@ class TarefaDiariaTests(Base):
                 mock.patch.object(repasse_99_api, 'conciliar_pela_api') as conciliar:
             self.assertEqual(tasks.conciliar_repasse_da_99(dia='2026-11-06'), {})
         conciliar.assert_not_called()
+
+    def test_bloqueio_da_99_fica_guardado_para_o_painel_e_sai_quando_volta(self, *_):
+        # 21/12: a 99 recusa a API financeira (10050) desde 06/11 e a tarefa só
+        # escrevia um warning no log — ninguém sabia que o "recebido" parou.
+        from apps.stores import tasks
+        self._gabarito()
+        cache.clear()
+        recusa = p99.ErroDa99('99 recusou o extrato (10050): This app does not have the permission to call this API')
+        with mock.patch.object(repasse_99_api, 'conciliar_pela_api', side_effect=recusa):
+            tasks.conciliar_repasse_da_99(dia='2026-11-06')
+        self.assertIn('10050', repasse_99_api.bloqueio(self.store))
+
+        with mock.patch.object(repasse_99_api, 'conciliar_pela_api',
+                               return_value={'conciliados': [], 'sem_pedido': [], 'divergentes': []}):
+            tasks.conciliar_repasse_da_99(dia='2026-11-06')
+        self.assertIsNone(repasse_99_api.bloqueio(self.store))
 
 
 def test_beat_agenda_conciliacao_as_6h():

@@ -306,6 +306,22 @@ class RelatorioPorCanalTests(APITestCase):
         self.assertAlmostEqual(float(linha['desconto_plataforma']), 31.99)
         self.assertAlmostEqual(float(linha['comissao_taxas']), 22.37)
         self.assertEqual(pedido.total, Decimal('8.00'))
+        self.assertNotIn('repasse_bloqueado', linha)
+
+    def test_canal_99_avisa_quando_a_99_bloqueia_o_extrato(self):
+        dono = User.objects.create_user(username='dono-canal-99b', password='x')
+        loja = Store.objects.create(name='Cê', slug='ce-canal-b', owner=dono, status='active', billing_exempt=True)
+        with mock.patch.object(p99, 'confirmar_depois'), mock.patch.object(p99, 'imprimir_depois'):
+            p99.receber_pedido_novo(loja, _aviso(5764607801871600032, 5, 3999, 800))
+        from apps.stores.services import repasse_99_api
+        repasse_99_api.marcar_bloqueio(loja, '99 recusou o extrato (10050): sem permissão')
+        self.client.force_authenticate(dono)
+
+        resp = self.client.get('/api/v1/stores/reports/channels/', {'store': loja.slug, 'period': '7d'})
+
+        linha = {r['channel']: r for r in resp.data['by_source']}['99food']
+        self.assertTrue(linha['repasse_bloqueado'])
+        self.assertAlmostEqual(float(linha['total_no_app']), 39.99)
 
 
 class BlocoPriceRealDa99Tests(TestCase):

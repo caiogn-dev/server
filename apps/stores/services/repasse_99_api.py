@@ -59,9 +59,9 @@ def token_financeiro(renovar: bool = False) -> str:
     return token
 
 
-def _pagina(store, inicio: date, fim: date, pagina: int) -> dict:
+def _pagina(codigo: str, inicio: date, fim: date, pagina: int) -> dict:
     corpo_pedido = {
-        'acceptor_code': p99.app_shop_id(store), 'page_no': pagina, 'page_size': TAMANHO_DA_PAGINA,
+        'acceptor_code': codigo, 'page_no': pagina, 'page_size': TAMANHO_DA_PAGINA,
         'start_date': inicio.strftime('%Y%m%d'), 'end_date': fim.strftime('%Y%m%d'),
     }
     for tentativa in (0, 1):
@@ -85,13 +85,45 @@ def _pagina(store, inicio: date, fim: date, pagina: int) -> dict:
 
 
 def lancamentos(store, inicio: date, fim: date) -> list[dict]:
-    itens, pagina = [], 1
-    while True:
-        dados = _pagina(store, inicio, fim, pagina)
-        itens.extend(dados.get('data') or [])
-        if pagina >= int(dados.get('total_page') or 1):
-            return itens
-        pagina += 1
+    """Lançamentos da loja E de cada marca da rede (`rede_99`).
+
+    Cada marca tem shop_id próprio na 99 (Agrião: 7 marcas). Até 21/12 só o
+    código da loja era consultado, e todo pedido das marcas ficava de fora.
+    """
+    itens = []
+    for codigo in p99.codigos_da_loja(store):
+        pagina = 1
+        while True:
+            dados = _pagina(codigo, inicio, fim, pagina)
+            itens.extend(dados.get('data') or [])
+            if pagina >= int(dados.get('total_page') or 1):
+                break
+            pagina += 1
+    return itens
+
+
+# ── Bloqueio da API financeira ─────────────────────────────────────────────
+# A 99 recusa a API financeira ao app (10050) desde 06/11/2026, e a tarefa
+# diária só escrevia um warning: o "recebido" parou sem ninguém saber. O motivo
+# fica guardado por loja até a próxima conciliação dar certo, e o relatório de
+# canais mostra o aviso na linha da 99.
+DURACAO_DO_BLOQUEIO = 3 * 24 * 3600
+
+
+def _chave_do_bloqueio(store) -> str:
+    return f'99food:repasse_bloqueado:{store.pk}'
+
+
+def marcar_bloqueio(store, motivo: str) -> None:
+    cache.set(_chave_do_bloqueio(store), str(motivo)[:300], DURACAO_DO_BLOQUEIO)
+
+
+def limpar_bloqueio(store) -> None:
+    cache.delete(_chave_do_bloqueio(store))
+
+
+def bloqueio(store) -> str | None:
+    return cache.get(_chave_do_bloqueio(store))
 
 
 def _centavos(valor) -> Decimal:
