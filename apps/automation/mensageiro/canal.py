@@ -61,10 +61,7 @@ def enviar_texto(conta, telefone: str, texto: str, evento: str, extra: dict | No
     """Devolve a mensagem enviada, ou `None` quando a política calou o envio."""
     from apps.whatsapp.services.message_service import MessageService
 
-    # Status do pedido não é calado pelo modo humano: quem muda o status é o
-    # próprio atendente, e o cliente ficava sem "saiu para entrega" (Tassiana,
-    # 05/10). As demais automáticas seguem a regra de 21/09.
-    if not _e_status_do_pedido(evento) and _calado(conta, telefone, evento):
+    if not _passa_no_modo_humano(evento) and _calado(conta, telefone, evento):
         return None
 
     if _status_fora_da_janela(conta, telefone, evento):
@@ -77,6 +74,20 @@ def enviar_texto(conta, telefone: str, texto: str, evento: str, extra: dict | No
 
 def _e_status_do_pedido(evento: str) -> bool:
     return evento.startswith('order_')
+
+
+#: O convite de avaliação também passa pelo modo humano (dono, 21/12): 82 de
+#: 100 pedidos sem convite em 30 dias estavam em conversa com atendente, e quem
+#: está conversando é justamente quem tem a janela aberta e mais responde.
+CONVITE_DE_AVALIACAO = 'feedback_request'
+
+
+def _passa_no_modo_humano(evento: str) -> bool:
+    """Status do pedido não é calado pelo modo humano: quem muda o status é o
+    próprio atendente, e o cliente ficava sem "saiu para entrega" (Tassiana,
+    05/10). O convite de avaliação também não (21/12). As demais automáticas
+    seguem a regra de 21/09."""
+    return _e_status_do_pedido(evento) or evento == CONVITE_DE_AVALIACAO
 
 
 def _status_fora_da_janela(conta, telefone: str, evento: str) -> bool:
@@ -94,12 +105,25 @@ def _status_fora_da_janela(conta, telefone: str, evento: str) -> bool:
     return True
 
 
+def _janela_aberta(conta, telefone: str, evento: str) -> bool:
+    from . import janela
+
+    if janela.aberta(conta, telefone):
+        return True
+    logger.info('Automática %s não saiu: fora da janela de 24 h.', evento)
+    return False
+
+
 def enviar_botoes(conta, telefone: str, texto: str, botoes: list, evento: str,
                   extra: dict | None = None):
     """Devolve a mensagem enviada, ou `None` quando a política calou o envio."""
     from apps.whatsapp.services.message_service import MessageService
 
-    if _calado(conta, telefone, evento):
+    if not _passa_no_modo_humano(evento) and _calado(conta, telefone, evento):
+        return None
+
+    # Convite fora da janela é 131047 certo (23 de 44 em 30 dias até 21/12).
+    if evento == CONVITE_DE_AVALIACAO and not _janela_aberta(conta, telefone, evento):
         return None
 
     return _enviar(lambda: MessageService().send_interactive_buttons(
