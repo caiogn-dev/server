@@ -562,4 +562,10 @@ def public_marketplace_beneficios(request):
 def public_plans(request):
     """GET /api/v1/public/plans/ — catálogo de planos SaaS (landing/dash)."""
     from apps.stores.billing import public_adicionais, public_catalog
-    return Response({'plans': public_catalog(), 'adicionais': public_adicionais()})
+    return Response({
+        'plans': public_catalog(),
+        'adicionais': public_adicionais(),
+        # Mesma configuração que mp_orders.comissao_da_plataforma cobra no Pix/cartão:
+        # a landing lê daqui para nunca prometer uma taxa diferente da que sai do caixa.
+        'comissao_pagamento_online': float(settings.PLATFORM_APPLICATION_FEE_PERCENT or 0),
+    })
