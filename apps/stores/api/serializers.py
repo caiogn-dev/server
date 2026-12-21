@@ -41,6 +41,10 @@ class StoreSerializer(serializers.ModelSerializer):
     # Metas e Marcas por isto; `owner` sozinho escondia tudo da conta do dia a
     # dia do dono, que está na equipe e não é o owner (17/12).
     sou_dono = serializers.SerializerMethodField()
+    # Papel de quem pede nesta loja ('owner'|'manager'|'operator'|'viewer'|None),
+    # com a regra de `get_member_role` — a que o servidor usa para recusar. O
+    # painel esconde do menu só o que o papel não pode usar (21/12).
+    meu_papel = serializers.SerializerMethodField()
     products_count = serializers.SerializerMethodField()
     orders_count = serializers.SerializerMethodField()
     avg_rating = serializers.SerializerMethodField()
@@ -107,7 +111,7 @@ class StoreSerializer(serializers.ModelSerializer):
             'usa_gateway_da_plataforma',
             'integrations_count', 'whatsapp_conectado',
             'products_count', 'orders_count',
-            'created_at', 'updated_at', 'is_active', 'sou_dono',
+            'created_at', 'updated_at', 'is_active', 'sou_dono', 'meu_papel',
         ]
         read_only_fields = ['id', 'owner', 'created_at', 'updated_at',
                             'plan', 'trial_ends_at']
@@ -282,6 +286,29 @@ class StoreSerializer(serializers.ModelSerializer):
                 .values_list('tenant_id', flat=True)
             )
         return obj.id in self.context[chave]
+
+    def get_meu_papel(self, obj) -> str | None:
+        """Mesma regra de `apps.stores.permissions.get_member_role` (owner do
+        cadastro → staff M2M legado como gerente → membro ativo da equipe), mas
+        com duas consultas por resposta em vez de duas por loja."""
+        user = getattr(self.context.get('request'), 'user', None)
+        if not getattr(user, 'is_authenticated', False):
+            return None
+        if obj.owner_id == user.id:
+            return 'owner'
+        chave = '_vinculos_do_usuario_nas_lojas'
+        if chave not in self.context:
+            from apps.stores.models import Store, StoreTeamMember
+            self.context[chave] = (
+                set(Store.staff.through.objects.filter(user_id=user.id)
+                    .values_list('store_id', flat=True)),
+                dict(StoreTeamMember.objects.filter(user=user, is_active=True)
+                     .values_list('tenant_id', 'role')),
+            )
+        staff_legado, equipe = self.context[chave]
+        if obj.id in staff_legado:
+            return 'manager'
+        return equipe.get(obj.id)
 
     def get_logo_url(self, obj):
         return obj.get_logo_url()
