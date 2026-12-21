@@ -195,7 +195,7 @@ from .api.webhooks import (
     CustomerOrdersView, CustomerOrderDetailView, GuestOrdersView, OrderWhatsAppView,
     OrderReceiptView,
 )
-from .api.views.review_views import OrderReviewByTokenView, StoreReviewListView
+from .api.views.review_views import OrderReviewByTokenView, StoreReviewListView, StoreReviewResumoView
 from .api.views.subscription_views import (
     StoreSubscribeView,
     StoreSubscriptionDetailView,
@@ -333,6 +333,7 @@ store_frontend_patterns = [
     path('produtos/melhorar-descricao/', MelhorarDescricaoView.as_view(), name='store-melhorar-descricao'),
     path('sugestao-de-combos/', SugestaoDeCombosView.as_view(), name='store-sugestao-de-combos'),
     path('reviews/', StoreReviewListView.as_view(), name='store-reviews'),
+    path('reviews/resumo/', StoreReviewResumoView.as_view(), name='store-reviews-resumo'),
     # Caixa (PDV)
     path('cash/open/', CashOpenView.as_view(), name='store-cash-open'),
     path('cash/current/', CashCurrentView.as_view(), name='store-cash-current'),
