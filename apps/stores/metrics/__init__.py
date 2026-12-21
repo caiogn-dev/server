@@ -26,6 +26,7 @@ histórico completo está em `docs/superpowers/specs/2026-08-06-nucleo-de-metric
 """
 from .definicoes import (
     FLAG_PEDIDO_TESTE,
+    PEDIDOS_VIP,
     STATUS_SEM_RECEITA,
     apenas_receita,
     eh_pedido_de_teste,
@@ -61,6 +62,7 @@ from .indicadores import (
     taxa_de_entrega,
 )
 from .series import (
+    clientes_de_lista,
     comparar_periodo,
     contagem_operacional,
     quebra_de_lista,
@@ -69,12 +71,14 @@ from .series import (
     serie_temporal,
     top_produtos,
     totais,
+    variacao_pct,
 )
 from .vendas import recorte_do_historico, vendas_do_periodo
 
 __all__ = [
     # definições
     'FLAG_PEDIDO_TESTE',
+    'PEDIDOS_VIP',
     'STATUS_SEM_RECEITA',
     'apenas_receita',
     'eh_pedido_de_teste',
@@ -115,6 +119,8 @@ __all__ = [
     'serie_temporal',
     'top_produtos',
     'totais',
+    'variacao_pct',
+    'clientes_de_lista',
     # vendas do período (relatório de Vendas, mesma régua do Histórico)
     'recorte_do_historico',
     'vendas_do_periodo',

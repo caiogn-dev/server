@@ -27,6 +27,10 @@ STATUS_SEM_RECEITA = frozenset({'cancelled', 'refunded', 'failed'})
 # Chave em StoreOrder.metadata que marca pedido de teste do próprio dono.
 FLAG_PEDIDO_TESTE = 'is_test'
 
+# Quantos pedidos PAGOS na loja fazem um cliente VIP. Uma régua só: a aba VIP
+# de Clientes e o atalho VIP do Histórico leem daqui.
+PEDIDOS_VIP = 5
+
 
 _DINHEIRO = DecimalField(max_digits=12, decimal_places=2)
 

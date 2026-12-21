@@ -13,7 +13,7 @@ from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Q, Sum, Count, Func, F, Value, CharField
 from django.utils import timezone
-from apps.stores.metrics import inicio_do_dia
+from apps.stores.metrics import PEDIDOS_VIP as _PEDIDOS_VIP, inicio_do_dia
 from datetime import timedelta
 
 from apps.stores.models import Store, StoreOrder, StoreOrderItem, StoreCustomer, StoreProduct
@@ -142,6 +142,11 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
             from apps.stores.metrics.vendas import FONTES_FORA_DO_HISTORICO
             qs = qs.exclude(source__in=FONTES_FORA_DO_HISTORICO)
 
+        # Atalhos do Histórico (1º pedido · com cupom · VIP). Só na lista e no
+        # resumo; o resumo liga `_sem_segmento` para contar cada atalho.
+        if self.action in ('list', 'resumo') and not self._sem_segmento:
+            qs = self._aplicar_segmento(qs, self.request.query_params.get('segmento'))
+
         # O quadro de pedidos mostra o que está em aberto (de qualquer dia) e os
         # entregues de HOJE. Sem este recorte a tela baixava os 500 mais
         # recentes (~570 KB) e descartava o histórico no navegador — 182 vezes,
@@ -210,6 +215,74 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
 
         return qs.order_by('-created_at')
     
+    SEGMENTOS_DE_PEDIDO = ('primeiro_pedido', 'com_cupom', 'vip')
+    _sem_segmento = False
+
+    def _aplicar_segmento(self, qs, segmento):
+        """Recorta pelo atalho do Histórico; atalho desconhecido não filtra.
+
+        - `com_cupom`: pedido com cupom;
+        - `primeiro_pedido`: a primeira compra PAGA do cliente nesta loja —
+          cliente = telefone, senão e-mail (régua de "clientes novos");
+        - `vip`: cliente com `PEDIDOS_VIP` ou mais pedidos pagos na loja — a
+          mesma régua da aba VIP de Clientes (pela conta do cliente).
+        """
+        from django.db.models import Exists, OuterRef, Subquery
+        from apps.stores.metrics import apenas_receita, pedidos_de_receita
+        from apps.stores.metrics.indicadores import identidade_do_cliente
+
+        if segmento == 'com_cupom':
+            return qs.exclude(coupon_code='')
+        if segmento == 'vip':
+            pagos_do_cliente = (
+                pedidos_de_receita()
+                .filter(store=OuterRef('store_id'), customer=OuterRef('customer_id'))
+                .order_by()
+                .values('customer')
+                .annotate(n=Count('id'))
+                .values('n')[:1]
+            )
+            return (
+                qs.annotate(_pagos_do_cliente=Subquery(pagos_do_cliente))
+                .filter(_pagos_do_cliente__gte=_PEDIDOS_VIP)
+            )
+        if segmento == 'primeiro_pedido':
+            pago_antes = (
+                pedidos_de_receita()
+                .filter(store=OuterRef('store_id'), created_at__lt=OuterRef('created_at'))
+                .annotate(_quem_antes=identidade_do_cliente())
+                .filter(_quem_antes=OuterRef('_quem'))
+            )
+            return apenas_receita(
+                qs.annotate(_quem=identidade_do_cliente()).exclude(_quem=None)
+            ).filter(~Exists(pago_antes))
+        return qs
+
+    def _contar_segmentos(self):
+        """Quantos pedidos cada atalho mostraria no recorte da tela SEM atalho."""
+        self._sem_segmento = True
+        try:
+            base = self.filter_queryset(self.get_queryset())
+        finally:
+            self._sem_segmento = False
+        # `todos` vem junto: com um atalho ligado, `pedidos` do resumo já é o
+        # recorte, e a aba "Todos" precisa do total sem atalho.
+        contagem = {'todos': base.count()}
+        contagem.update({nome: self._aplicar_segmento(base, nome).count() for nome in self.SEGMENTOS_DE_PEDIDO})
+        return contagem
+
+    # Janela que o resumo FORÇA para medir o período anterior com os mesmos
+    # filtros da URL (pagamento, canal, busca). `None` = vale a URL.
+    _janela_forcada = None
+
+    def _recorte_na_janela(self, inicio, fim):
+        """A lista que a tela mostraria, só que no período [inicio, fim]."""
+        self._janela_forcada = (inicio, fim)
+        try:
+            return self.filter_queryset(self.get_queryset())
+        finally:
+            self._janela_forcada = None
+
     def _filtrar_periodo(self, qs):
         """Recorta a lista pelo período pedido, no FUSO DA LOJA.
 
@@ -222,6 +295,20 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         colada e de campo de texto, e um 500 apaga a tela inteira, enquanto a
         lista completa é um resultado que o operador consegue corrigir.
         """
+        inicio, fim = self._janela_forcada or self._ler_periodo()
+
+        if inicio and fim:
+            # `range` inclui as duas pontas: quem pede "até hoje" quer as
+            # vendas de hoje, não até a meia-noite de ontem.
+            return qs.filter(created_at__date__range=(inicio, fim))
+        if inicio:
+            return qs.filter(created_at__date__gte=inicio)
+        if fim:
+            return qs.filter(created_at__date__lte=fim)
+        return qs
+
+    def _ler_periodo(self):
+        """(date_from, date_to) da URL; data inválida vira `None`."""
         from datetime import date as _date
 
         def _ler(nome):
@@ -234,18 +321,34 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                 logger.info('Período ignorado em %s: valor inválido %r', nome, bruto)
                 return None
 
-        inicio = _ler('date_from')
-        fim = _ler('date_to')
+        return _ler('date_from'), _ler('date_to')
 
-        if inicio and fim:
-            # `range` inclui as duas pontas: quem pede "até hoje" quer as
-            # vendas de hoje, não até a meia-noite de ontem.
-            return qs.filter(created_at__date__range=(inicio, fim))
-        if inicio:
-            return qs.filter(created_at__date__gte=inicio)
-        if fim:
-            return qs.filter(created_at__date__lte=fim)
-        return qs
+    @staticmethod
+    def _numeros_do_resumo(qs):
+        """Os números de um recorte, crus (Decimal/int), para mostrar e comparar."""
+        from apps.stores import metrics
+
+        resumo = metrics.resumo_de_lista(qs)
+        clientes = metrics.clientes_de_lista(qs)
+        return {
+            'pedidos': resumo['pedidos'],
+            'pedidos_faturados': resumo['pedidos_faturados'],
+            'faturamento': resumo['receita'],
+            'ticket_medio': resumo['ticket_medio'],
+            'cancelados': resumo['cancelados'],
+            'reembolsados': resumo['reembolsados'],
+            'cancelados_e_reembolsados': resumo['cancelados'] + resumo['reembolsados'],
+            **clientes,
+        }, resumo
+
+    @staticmethod
+    def _formatar_numeros(numeros):
+        """Dinheiro vira texto com 2 casas, como no resto do resumo."""
+        dinheiro = ('faturamento', 'ticket_medio')
+        return {
+            chave: (f'{valor:.2f}' if valor is not None else None) if chave in dinheiro else valor
+            for chave, valor in numeros.items()
+        }
 
     @action(detail=False, methods=['get'])
     def resumo(self, request):
@@ -258,10 +361,37 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
         from apps.stores import metrics
 
         qs = self.filter_queryset(self.get_queryset())
-        resumo = metrics.resumo_de_lista(qs)
+        numeros, resumo = self._numeros_do_resumo(qs)
         ticket = resumo['ticket_medio']
 
+        # O mesmo recorte no período anterior, do mesmo tamanho. Só existe com
+        # período fechado: "desde 01/12" não tem "antes" do mesmo tamanho.
+        anterior = variacao = periodo_anterior = None
+        inicio, fim = self._ler_periodo()
+        if inicio and fim and inicio <= fim:
+            janela = metrics.janela_anterior(metrics.de_datas(inicio, fim))
+            numeros_antes, _ = self._numeros_do_resumo(
+                self._recorte_na_janela(janela.inicio, janela.fim)
+            )
+            anterior = self._formatar_numeros(numeros_antes)
+            variacao = {
+                chave: metrics.variacao_pct(numeros[chave], numeros_antes[chave])
+                for chave in numeros
+            }
+            # Ticket é razão: sem venda num dos lados ele não existe, e o
+            # `variacao_pct` lê ausente como zero (−100%, alarme falso no Hoje).
+            if numeros['ticket_medio'] is None or numeros_antes['ticket_medio'] is None:
+                variacao['ticket_medio'] = None
+            periodo_anterior = {'de': janela.inicio.isoformat(), 'ate': janela.fim.isoformat()}
+
         return Response({
+            'clientes_unicos': numeros['clientes_unicos'],
+            'clientes_novos': numeros['clientes_novos'],
+            'com_cupom': numeros['com_cupom'],
+            'anterior': anterior,
+            'variacao': variacao,
+            'periodo_anterior': periodo_anterior,
+            'segmentos': self._contar_segmentos(),
             'pedidos': resumo['pedidos'],
             'cancelados': resumo['cancelados'],
             'reembolsados': resumo['reembolsados'],
@@ -287,6 +417,8 @@ class StoreOrderViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
                 'desconto_app': 'desconto bancado pelo app de entrega (99Food/iFood) — é venda da loja, mas não passa pelo caixa',
                 'por_pagamento': 'dinheiro recebido por forma de pagamento, com frete — confere com caixa e extrato',
                 'periodo': 'pela data de entrada do pedido, no fuso da loja',
+                'clientes_novos': 'primeira compra paga do cliente nesta loja caiu no período',
+                'anterior': 'o mesmo recorte (filtros e busca) no período do mesmo tamanho logo antes',
             },
         })
 
@@ -1480,7 +1612,7 @@ class StoreCustomerViewSet(StoreQuerysetMixin, viewsets.ModelViewSet):
     DIAS_ATIVO = 30
     DIAS_RISCO = 45
     # Mesma régua do `perfil` no serializer (novo 0–1 · ocasional 2–4 · vip 5+).
-    PEDIDOS_VIP = 5
+    PEDIDOS_VIP = _PEDIDOS_VIP
 
     def _filtros_dos_segmentos(self):
         """Um `Q` por segmento — a mesma definição serve ao filtro da lista e
