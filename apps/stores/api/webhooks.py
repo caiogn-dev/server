@@ -605,6 +605,10 @@ class OrderByTokenView(APIView):
             for item in order.items.all():
                 items.append({
                     'id': str(item.id),
+                    # A avaliação por prato precisa saber QUAL produto é: sem
+                    # isto o cartão da página não tinha o que avaliar e nenhuma
+                    # nota por prato chegou ao banco (21/12).
+                    'product': str(item.product_id) if item.product_id else None,
                     'product_name': item.product_name,
                     'variant_name': item.variant_name,
                     'quantity': item.quantity,
@@ -623,6 +627,9 @@ class OrderByTokenView(APIView):
                     'slug': order.store.slug,
                     'phone': order.store.phone,
                     'whatsapp_number': order.store.whatsapp_number,
+                    # Quem gostou recebe "Avaliar no Google" na página do
+                    # pedido. Vazio = a loja não tem link, e o botão não aparece.
+                    'google_review_url': ((order.store.metadata or {}).get('google_review_url') or '').strip(),
                 },
                 'status': order.status,
                 'payment_status': order.payment_status,

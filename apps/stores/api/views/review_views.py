@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import Http404
 from apps.core.permissions import user_can_access_store
 from apps.stores.models import Store, StoreOrder, StoreProductReview, StoreReview
@@ -50,7 +50,10 @@ class StoreReviewSerializer(serializers.ModelSerializer):
         pilares = [attrs.get(campo) for campo in self.PILARES]
         informados = [n for n in pilares if n is not None]
 
-        if attrs.get('rating') is None:
+        # Só na CRIAÇÃO a nota geral sai dos pilares. Completar uma avaliação
+        # (PATCH) sem mandar `rating` mantém a nota que já existe — a do voto
+        # do WhatsApp, por exemplo.
+        if attrs.get('rating') is None and self.instance is None:
             if not informados:
                 # Comentário sem nota nenhuma não vira avaliação: a média da
                 # loja é justamente o que esta tela alimenta.
@@ -71,16 +74,68 @@ class _ReviewWriteThrottle(AnonRateThrottle):
 
 
 class OrderReviewByTokenView(APIView):
-    """GET/POST /api/v1/stores/orders/by-token/{access_token}/review/ (AllowAny)."""
+    """GET/POST/PATCH /api/v1/stores/orders/by-token/{access_token}/review/ (AllowAny).
+
+    PATCH completa a avaliação que já existe: o voto pelo WhatsApp cria a
+    avaliação só com a nota, e o robô manda o link pedindo o motivo. Sem o
+    PATCH a página só dizia "Obrigado" (o POST dá 409) e quem reclamou não
+    tinha onde explicar (21/12).
+    """
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [_ReviewWriteThrottle]
+
+    def get_throttles(self):
+        # O limite é de quem GRAVA. A página consulta a avaliação ao abrir; com
+        # o limite também no GET, abrir o link algumas vezes esgotava as
+        # gravações antes de o cliente escrever o motivo.
+        if self.request.method == 'GET':
+            return []
+        return super().get_throttles()
 
     def _get_order(self, access_token):
         try:
             return StoreOrder.objects.select_related('store').get(access_token=access_token)
         except StoreOrder.DoesNotExist:
             return None
+
+    @staticmethod
+    def _recusa_entrega_na_retirada(order, data):
+        # Retirada no balcão não tem o que avaliar em "entrega". A checagem
+        # mora aqui, e não no serializer, porque depende do PEDIDO — que o
+        # serializer não conhece. Aceitar a nota produziria média inventada num
+        # pilar que existe para orientar decisão (contratar entregador ou não).
+        if (
+            order.delivery_method == StoreOrder.DeliveryMethod.PICKUP
+            and data.get('rating_entrega') is not None
+        ):
+            return Response(
+                {'rating_entrega': 'Este pedido foi retirado no balcão — não há entrega para avaliar.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return None
+
+    @staticmethod
+    def _recusa_itens(order, items):
+        """Notas por produto: só itens que realmente estão no pedido, sem repetição."""
+        order_product_ids = {
+            pid for pid in order.items.values_list('product_id', flat=True) if pid
+        }
+        seen = set()
+        for item in items:
+            pid = item['product'].id
+            if pid in seen:
+                return Response(
+                    {'detail': 'Produto repetido na avaliação.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            seen.add(pid)
+            if pid not in order_product_ids:
+                return Response(
+                    {'detail': 'Só é possível avaliar produtos deste pedido.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return None
 
     def get(self, request, access_token):
         order = self._get_order(access_token)
@@ -108,49 +163,67 @@ class OrderReviewByTokenView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        # Retirada no balcão não tem o que avaliar em "entrega". A checagem
-        # mora aqui, e não no serializer, porque depende do PEDIDO — que o
-        # serializer não conhece. Aceitar a nota produziria média inventada num
-        # pilar que existe para orientar decisão (contratar entregador ou não).
-        if (
-            order.delivery_method == StoreOrder.DeliveryMethod.PICKUP
-            and request.data.get('rating_entrega') is not None
-        ):
-            return Response(
-                {'rating_entrega': 'Este pedido foi retirado no balcão — não há entrega para avaliar.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        recusa = self._recusa_entrega_na_retirada(order, request.data)
+        if recusa:
+            return recusa
 
         serializer = StoreReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        # Notas por produto: só itens que realmente estão no pedido, sem repetição.
         items = serializer.validated_data.pop('items', [])
-        order_product_ids = {
-            pid for pid in order.items.values_list('product_id', flat=True) if pid
-        }
-        seen = set()
-        for item in items:
-            pid = item['product'].id
-            if pid in seen:
-                return Response(
-                    {'detail': 'Produto repetido na avaliação.'},
-                    status=status.HTTP_400_BAD_REQUEST,
+        recusa = self._recusa_itens(order, items)
+        if recusa:
+            return recusa
+
+        try:
+            with transaction.atomic():
+                # O nome é o do PEDIDO: o formulário é público e quem tem o link
+                # escreveria o nome que quisesse na avaliação que a loja lê.
+                review = serializer.save(
+                    store=order.store, order=order, customer_name=order.customer_name or '',
                 )
-            seen.add(pid)
-            if pid not in order_product_ids:
-                return Response(
-                    {'detail': 'Só é possível avaliar produtos deste pedido.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                StoreProductReview.objects.bulk_create([
+                    StoreProductReview(review=review, product=item['product'], rating=item['rating'])
+                    for item in items
+                ])
+        except IntegrityError:
+            # Corrida com o voto do WhatsApp (ou dois toques): a avaliação já
+            # existe; quem chegou depois completa por PATCH.
+            return Response(
+                {'detail': 'Este pedido já foi avaliado.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(StoreReviewSerializer(review).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, access_token):
+        order = self._get_order(access_token)
+        if not order:
+            return Response({'detail': 'Pedido não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+        review = getattr(order, 'review', None)
+        if not review:
+            return Response({'detail': 'Pedido ainda não avaliado.'}, status=status.HTTP_404_NOT_FOUND)
+
+        recusa = self._recusa_entrega_na_retirada(order, request.data)
+        if recusa:
+            return recusa
+
+        dados = {k: v for k, v in request.data.items() if k != 'customer_name'}
+        serializer = StoreReviewSerializer(review, data=dados, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        items = serializer.validated_data.pop('items', [])
+        recusa = self._recusa_itens(order, items)
+        if recusa:
+            return recusa
 
         with transaction.atomic():
-            review = serializer.save(store=order.store, order=order)
-            StoreProductReview.objects.bulk_create([
-                StoreProductReview(review=review, product=item['product'], rating=item['rating'])
-                for item in items
-            ])
-        return Response(StoreReviewSerializer(review).data, status=status.HTTP_201_CREATED)
+            review = serializer.save()
+            # Mandar a nota de um prato de novo troca a nota; não duplica.
+            for item in items:
+                StoreProductReview.objects.update_or_create(
+                    review=review, product=item['product'], defaults={'rating': item['rating']},
+                )
+        return Response(StoreReviewSerializer(review).data)
 
 
 class StoreReviewListView(ListAPIView):
