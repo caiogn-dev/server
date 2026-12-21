@@ -180,3 +180,31 @@ def _sem_chamada_real_ao_pagarme(monkeypatch):
     monkeypatch.setattr(
         'apps.stores.services.pagarme_orders.consultar_order', _proibido, raising=False,
     )
+
+
+@pytest.fixture(autouse=True)
+def _sem_email_real_pelo_resend(monkeypatch):
+    """Nenhum teste manda e-mail de verdade.
+
+    O harness roda com o `.env` de produção, e ele tem a `RESEND_API_KEY` de
+    verdade. Com o convite de avaliação indo por e-mail (21/12), marcar um
+    pedido como entregue num teste — o Celery é eager — passa pelo envio. Sem
+    esta trava, `cliente@example.com` de fixture virava e-mail real saindo do
+    domínio verificado da plataforma.
+
+    Teste que exercita o envio faz `patch('resend.Emails.send', ...)`; o patch
+    dele tem precedência sobre este.
+    """
+    def _proibido(*args, **kwargs):
+        raise AssertionError(
+            'Teste tentou mandar e-mail DE VERDADE pelo Resend.\n'
+            "Mocke `resend.Emails.send` no seu teste."
+        )
+
+    try:
+        import resend
+
+        monkeypatch.setattr(resend.Emails, 'send', _proibido, raising=False)
+    except Exception:  # pragma: no cover - pacote ausente
+        pass
+    yield
