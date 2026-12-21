@@ -6,7 +6,9 @@ para o bot.
 
 EXCEÇÃO (dono, 05/10): aviso de status do pedido sai mesmo em modo humano —
 quem muda o status é o próprio atendente (Tassiana ficou sem "saiu para
-entrega"). A exceção mora no canal (`_e_status_do_pedido`).
+entrega"). A exceção mora no canal (`_passa_no_modo_humano`).
+
+EXCEÇÃO (dono, 21/12): o convite de avaliação também sai em modo humano.
 
 Fica no canal porque o canal é o único caminho de toda automática (fase 1) —
 uma regra, um lugar.

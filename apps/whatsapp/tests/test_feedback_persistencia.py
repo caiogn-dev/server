@@ -20,8 +20,10 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 
 from apps.automation.models import AutoMessage, CompanyProfile
+from apps.conversations.models import Conversation
 from apps.stores.models import Store, StoreOrder
 from apps.whatsapp.models import WhatsAppAccount
 from apps.whatsapp.tasks.automation_tasks import request_feedback
@@ -59,6 +61,11 @@ class RequestFeedbackPersistenciaTest(TestCase):
                 'message_text': 'Oi {customer_name}, como foi o pedido {order_number}?',
                 'is_active': True,
             },
+        )
+
+        # Convite só sai com a janela de 24 h aberta (21/12): fora dela é 131047.
+        Conversation.objects.create(
+            account=self.account, phone_number=TELEFONE_E164, last_customer_message_at=timezone.now(),
         )
 
         self.order = StoreOrder.objects.create(

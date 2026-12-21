@@ -622,92 +622,35 @@ def notify_order_status_change(self, order_id: str, new_status: str):
 
 @shared_task
 def request_feedback(order_id: str):
+    """Convite de avaliação, 30 min depois da entrega.
+
+    Quem escolhe o canal (WhatsApp → e-mail) e registra o motivo quando nada
+    sai é `apps.automation.convite_de_avaliacao`.
+
+    "Silenciar notificações" cala os STATUS do pedido, não o convite (dono,
+    21/09); o modo humano também não cala o convite (dono, 21/12).
     """
-    Solicita avaliação após entrega
-    Executado 30 minutos após pedido ser marcado como entregue
-    """
-    from apps.core.utils import telefone_para_envio_e164
+    from apps.automation.convite_de_avaliacao import convidar
     from apps.stores.models.order import StoreOrder as Order
-    from apps.whatsapp.services import MessageService
-    from apps.automation.models import AutoMessage
 
-    try:
-        order = Order.objects.select_related('store').get(id=order_id)
-
-        if order.status != 'delivered':
-            logger.info(f"Order {order_id} not delivered, skipping feedback request")
+    # Status que volta e vai a "entregue" agenda dois convites; a trava segura
+    # as duas tarefas rodando juntas, o registro no pedido segura as seguintes.
+    with envio_unico(f"feedback_request:{order_id}", 3600, liberar_se_nada_saiu=True) as envio:
+        if envio is None:
+            logger.info("[convite_avaliacao] pedido=%s motivo=ja_convidado (tarefa repetida)", order_id)
             return
-
-        # "Silenciar notificações" cala os STATUS do pedido, não o convite de
-        # avaliação (decisão do dono, 21/09): um é aviso de andamento, o outro
-        # é o pedido de opinião depois que acabou.
-
-        profile = _get_store_profile(order.store)
-        if not profile:
-            logger.warning(f"No CompanyProfile for store {order.store_id}, skipping feedback request")
-            return
-
         try:
-            template = AutoMessage.objects.get(
-                company=profile,
-                event_type='feedback_request',
-                is_active=True
-            )
-
-            message = template.render_message({
-                'customer_name': order.customer_name,
-                'order_number': order.order_number,
-            })
-
-            account = _get_account_for_profile(profile)
-            if not account:
-                logger.warning("No WhatsApp account for store %s, skipping feedback request", order.store_id)
-                return
-
-            # MessageService e não WhatsAppAPIService: a camada de API só fala
-            # HTTP com a Meta. Quem cria o registro Message, vincula à conversa
-            # e marca falha é o MessageService. Enviando pela camada crua, o
-            # convite sumia do inbox — o dono via a mensagem de "entregue" às
-            # 12:42 e nada depois, concluindo (com razão) que não foi enviado.
-            #
-            # telefone_para_envio_e164: o pedido grava o telefone como o cliente
-            # digitou ('63992618115'). Todo o resto do envio normaliza para
-            # E.164 antes de chamar a Meta; só este caminho mandava cru.
-            phone = telefone_para_envio_e164(order.customer_phone or '')
-            if not phone:
-                logger.warning("Order %s has no usable phone for feedback request", order_id)
-                return
-
-            # Pelo canal, como toda automática: é ele que aplica o modo
-            # humano (atendente na conversa cala o envio) e grava do mesmo
-            # jeito que as outras.
-            from apps.automation.mensageiro import enviar_botoes
-
-            enviar_botoes(
-                account,
-                phone,
-                message,
-                [
-                    {'id': f'rating_5_{order.id}', 'title': '⭐⭐⭐⭐⭐'},
-                    {'id': f'rating_3_{order.id}', 'title': '⭐⭐⭐'},
-                    {'id': f'rating_1_{order.id}', 'title': '⭐'},
-                ],
-                evento='feedback_request',
-                extra={
-                    'source': 'feedback_request',
-                    'order_id': str(order.id),
-                    'order_number': order.order_number,
-                },
-            )
-            logger.info(f"Feedback request sent for order {order_id}")
-
-        except AutoMessage.DoesNotExist:
-            logger.debug(f"No feedback_request template for store {order.store_id}")
-
-    except Order.DoesNotExist:
-        logger.error(f"Order {order_id} not found")
-    except Exception as e:
-        logger.error(f"Error requesting feedback: {str(e)}")
+            order = Order.objects.select_related('store', 'store__automation_profile', 'customer').get(id=order_id)
+        except Order.DoesNotExist:
+            logger.error(f"Order {order_id} not found")
+            return
+        try:
+            resultado = convidar(order)
+        except Exception as e:  # noqa: BLE001 — convite é acessório, não derruba o worker
+            logger.exception("[convite_avaliacao] pedido=%s erro: %s", order_id, e)
+            return
+        if resultado in ('whatsapp', 'email'):
+            envio.saiu()
 
 
 @shared_task
