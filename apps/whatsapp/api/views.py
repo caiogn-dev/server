@@ -42,7 +42,7 @@ def _accessible_accounts(user):
     account_ids = accessible_whatsapp_account_ids(user)
     return WhatsAppAccount.objects.filter(
         id__in=account_ids
-    ).select_related('owner', 'company_profile__store').prefetch_related('stores')
+    ).select_related('owner', 'default_agent', 'company_profile__store').prefetch_related('stores')
 
 
 @extend_schema_view(
