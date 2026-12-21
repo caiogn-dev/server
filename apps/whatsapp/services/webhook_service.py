@@ -916,10 +916,6 @@ class WebhookService:
             conversation=message.conversation,
             create_profile=False,
         )
-        llm_enabled = AutomationContextService.is_ai_enabled(
-            context=context,
-            conversation=message.conversation,
-        )
 
         # Extrair dados estruturados do payload (reply interativo / localização).
         interactive_reply = self._extract_interactive_reply(message)
@@ -938,6 +934,15 @@ class WebhookService:
             message, interactive_reply, location_data, context=context,
         ):
             return
+
+        # A IA é decidida DEPOIS do modo humano, que pode ter acabado de vencer
+        # ("novo dia, o bot voltou") nesta mesma mensagem. Antes ela era lida
+        # com a conversa ainda humana: a primeira mensagem do dia saía sem IA.
+        # 18/12: "Promoção hoje" → "Oii! Me conta o que você precisa" + cardápio.
+        llm_enabled = AutomationContextService.is_ai_enabled(
+            context=context,
+            conversation=message.conversation,
+        )
 
         # Orquestrador (UnifiedService) com timeout, em thread daemon.
         with self._conversa_serializada(message):
@@ -1505,6 +1510,19 @@ class WebhookService:
             # O fallback já respondeu — mandar de novo seria mensagem duplicada.
             logger.info(
                 '[pipeline] Resposta atrasada descartada: fallback já respondeu',
+                extra={'message_id': str(message.id)},
+            )
+            return
+
+        # O genérico "Como posso te ajudar? 👇" é o que sobra quando a IA estourou
+        # o tempo — não é resposta. Entregá-lo marcava a mensagem como
+        # respondida e a resposta de verdade do agente reserva, já a caminho,
+        # era descartada como duplicata (Kellen, 18/12: "a Especial Filé já vem
+        # com 1 molho..." foi jogada fora).
+        from apps.automation.services.unified_service import RESPOSTA_GENERICA
+        if conteudo == RESPOSTA_GENERICA:
+            logger.info(
+                '[pipeline] Resposta atrasada descartada: era o genérico — o agente reserva responde',
                 extra={'message_id': str(message.id)},
             )
             return

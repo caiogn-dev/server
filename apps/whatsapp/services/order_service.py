@@ -282,7 +282,21 @@ class WhatsAppOrderService:
                     continue
 
                 quantity = max(int(item.get('quantity', 1)), 1)
-                product_quantities[product.id] = product_quantities.get(product.id, 0) + quantity
+                # O sabor vai junto (18/12: "2x Molho" sem dizer qual). Só vale
+                # variante DESTE produto: o id vem do carrinho, não se confia.
+                variant_id = None
+                if item.get('variant_id'):
+                    variant_id = (
+                        product.variants.filter(id=item['variant_id'], is_active=True)
+                        .values_list('id', flat=True).first()
+                    )
+                    if variant_id is None:
+                        logger.warning(
+                            "[create_order_from_cart] Variante %s não é do produto %s — ignorada",
+                            item.get('variant_id'), product.id,
+                        )
+                chave = (product.id, variant_id)
+                product_quantities[chave] = product_quantities.get(chave, 0) + quantity
 
             if not product_quantities and not combos_do_carrinho:
                 return {'success': False, 'error': 'Nenhum item válido no carrinho'}
@@ -295,11 +309,12 @@ class WhatsAppOrderService:
                     'phone_number': self.phone_number,
                 },
             )
-            products = StoreProduct.objects.in_bulk(product_quantities.keys())
-            for product_id, quantity in product_quantities.items():
+            products = StoreProduct.objects.in_bulk({pid for pid, _ in product_quantities})
+            for (product_id, variant_id), quantity in product_quantities.items():
                 StoreCartItem.objects.create(
                     cart=cart,
                     product=products[product_id],
+                    variant_id=variant_id,
                     quantity=quantity,
                 )
 
@@ -548,9 +563,12 @@ class WhatsAppOrderService:
                 logger.warning("[_update_session] Sessão não encontrada para %s", mask_phone(self.phone_number))
                 return
 
+            # O sabor entra no nome ("Molho Mostarda e mel"): é daqui que o
+            # robô responde "qual molho eu pedi?" depois do pedido fechado.
             order_items = [
                 {
-                    'product_name': item.product_name,
+                    'product_name': ' '.join(
+                        filter(None, [item.product_name, getattr(item, 'variant_name', '')])),
                     'quantity': item.quantity,
                     'unit_price': str(item.unit_price),
                     'subtotal': str(item.subtotal),

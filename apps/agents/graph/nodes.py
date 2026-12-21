@@ -416,6 +416,7 @@ def _catalog_summary(store) -> str:
             .exclude(tags__contains=["ingrediente"])
             .order_by("sort_order")
             .select_related("category")
+            .prefetch_related("variants")
         )
         lines = []
         if cats:
@@ -435,7 +436,11 @@ def _catalog_summary(store) -> str:
                     preco = f"R$ {vigente} (de R$ {de})"
                 else:
                     preco = f"R$ {vigente}"
-                lines.append(f"  • {cat}{p.name} — {preco}{desc}")
+                # Sabores cadastrados: sem eles a IA disse "molho de maracujá
+                # não temos" (16/12) — e tem. Pedir é adicionar_ao_carrinho(opcao=…).
+                sabores = sorted(v.name for v in p.variants.all() if v.is_active)
+                opcoes = f" (sabores: {', '.join(sabores)})" if sabores else ""
+                lines.append(f"  • {cat}{p.name} — {preco}{opcoes}{desc}")
 
         # Combos eram invisíveis: o agente não sabia que "Sexta do Bacalhau"
         # existia, muito menos o que vinha dentro.
@@ -657,4 +662,74 @@ def extract_response_node(state: AgentState) -> dict:
                     content += block
         else:
             content = json.dumps(raw, ensure_ascii=False)
-    return {"response": content.strip()}
+    content = content.strip()
+    if not content:
+        content = resposta_pelas_ferramentas(state)
+    return {"response": content}
+
+
+#: Ferramentas cujo resultado JÁ é a mensagem ao cliente (pedido + PIX).
+_FERRAMENTAS_QUE_FALAM = ('finalizar_pedido',)
+#: Ferramentas que mudam o carrinho: depois delas o cliente precisa saber como ficou.
+_FERRAMENTAS_DO_CARRINHO = (
+    'adicionar_ao_carrinho', 'adicionar_combo_ao_carrinho', 'remover_do_carrinho',
+)
+
+
+def resposta_pelas_ferramentas(state: AgentState) -> str:
+    """Texto ao cliente montado pelas ferramentas da rodada, quando o modelo voltou mudo.
+
+    18/12, Kellen: a IA pôs a Especial Filé no carrinho e a volta final do
+    modelo veio vazia. Refazer a rodada repetiria ferramenta (pedido em dobro),
+    então o vazio virava "Como posso te ajudar? 👇" com a salada no carrinho.
+    Só fala quando a rodada MEXEU no pedido: consulta sem ação não autoriza
+    afirmar nada, e o vazio segue para o fallback.
+    """
+    mensagens = list(state.get("messages") or [])
+    # Só a rodada da mensagem atual: do último HumanMessage em diante.
+    inicio = 0
+    for i in range(len(mensagens) - 1, -1, -1):
+        if isinstance(mensagens[i], HumanMessage):
+            inicio = i + 1
+            break
+    rodada = mensagens[inicio:]
+
+    nomes_por_id = {}
+    for m in rodada:
+        if isinstance(m, AIMessage):
+            for tc in getattr(m, "tool_calls", None) or []:
+                nomes_por_id[tc.get("id")] = tc.get("name")
+    resultados = [
+        (nomes_por_id.get(m.tool_call_id), str(m.content or ""))
+        for m in rodada if isinstance(m, ToolMessage)
+    ]
+
+    for nome, texto in reversed(resultados):
+        if nome in _FERRAMENTAS_QUE_FALAM and texto.strip():
+            return texto.strip()
+
+    mexeu = [
+        texto for nome, texto in resultados
+        if nome in _FERRAMENTAS_DO_CARRINHO and texto.lstrip().startswith(("✓", "'"))
+    ]
+    if not mexeu:
+        return ""
+
+    carrinho = ""
+    ver = next((t for t in (state.get("tools") or []) if getattr(t, "name", "") == "ver_carrinho"), None)
+    if ver is not None:
+        try:
+            carrinho = str(ver.invoke({}) or "").strip()
+        except Exception:
+            logger.exception("[AGENT] ver_carrinho falhou ao montar a resposta pelas ferramentas")
+    if not carrinho or carrinho.lower().startswith("carrinho vazio"):
+        return ""
+
+    linhas = []
+    for linha in carrinho.splitlines():
+        linha = re.sub(r"R\$ (\d+)\.(\d{2})", r"R$ \1,\2", linha.strip())
+        if linha.upper().startswith("TOTAL"):
+            linha = "*" + linha.replace("TOTAL", "Total", 1) + "*"
+        if linha:
+            linhas.append(linha)
+    return "Anotei ✅\n" + "\n".join(linhas) + "\n\nMais alguma coisa ou posso fechar?"

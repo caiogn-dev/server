@@ -380,6 +380,17 @@ class StoreProductVariant(models.Model):
     def get_price(self):
         return self.price if self.price is not None else self.product.price
 
+    def preco_vigente(self):
+        """O preço que vale AGORA para este sabor/tamanho — carrinho e robô.
+
+        Sabor com preço próprio manda; sem preço (ou zero), vale o preço
+        vigente do produto, com a promoção do dia. Mesma regra que o
+        StoreCartItem.unit_price sempre usou — agora num lugar só.
+        """
+        if self.price:
+            return self.price
+        return self.product.preco_vigente()
+
     def get_image_url(self):
         if self.image:
             return build_absolute_media_url(self.image.url)

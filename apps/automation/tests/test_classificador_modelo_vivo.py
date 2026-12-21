@@ -17,7 +17,7 @@ from apps.automation.services import classificador as cl
 def _carregar(env_modelo=None):
     with patch.dict('os.environ', {'NVIDIA_API_KEY': 'k', **({'NVIDIA_MODELO_CLASSIFICADOR': env_modelo} if env_modelo else {})}, clear=False), \
          patch('apps.agents.runtime.modelos.catalogo_vivo', return_value=frozenset({
-             'nvidia/nemotron-3-ultra-550b-a55b', 'openai/gpt-oss-20b'})):
+             'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'})):
         if not env_modelo:
             import os
             os.environ.pop('NVIDIA_MODELO_CLASSIFICADOR', None)
@@ -34,12 +34,12 @@ def test_padrao_nao_e_modelo_aposentado():
 
 
 def test_padrao_e_o_pequeno_vivo():
-    assert _nome(_carregar()) == 'openai/gpt-oss-20b'
+    assert _nome(_carregar()) == 'nvidia/nemotron-3.5-super-vl-120b-a12b'
 
 
 def test_env_apontando_para_lapide_e_trocado():
     assert _nome(_carregar('meta/llama-3.1-8b-instruct')) in (
-        'nvidia/nemotron-3-ultra-550b-a55b', 'openai/gpt-oss-20b')
+        'nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b')
 
 
 def test_modelo_que_raciocina_vem_com_raciocinio_desligado():

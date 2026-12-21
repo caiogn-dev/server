@@ -81,7 +81,15 @@ class TestAtendenteDesligaORaciocinio:
 
     def test_modelo_que_nao_raciocina_nao_recebe_a_chave(self):
         """Mandar chat_template_kwargs a quem não entende é convite a 400."""
-        llm = self._servico('openai/gpt-oss-20b').llm
+        from unittest.mock import patch
+
+        from apps.agents.runtime import modelos
+
+        # 18/dez: o exemplo antigo (gpt-oss-20b) morreu; o catálogo vivo o
+        # trocava por um nemotron e o teste media o SUBSTITUTO. Catálogo fixo.
+        sem_raciocinio = 'deepseek-ai/deepseek-v4-flash-0731'
+        with patch.object(modelos, 'catalogo_vivo', return_value=frozenset({sem_raciocinio})):
+            llm = self._servico(sem_raciocinio).llm
         assert not (llm.extra_body or {}).get('chat_template_kwargs')
 
 

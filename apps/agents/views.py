@@ -235,7 +235,11 @@ class AgentViewSet(viewsets.ModelViewSet):
                 # A família llama-3.1 de texto saiu do catálogo da NIM em
                 # 26/ago/2026 (410 Gone). Oferecer modelo morto no seletor faz
                 # o dono configurar um agente que nunca vai responder.
-                {'value': 'nvidia/nemotron-3-ultra-550b-a55b', 'label': 'Nemotron Ultra 550B (Recomendado)'},
+                # 18/dez/2026: o Ultra pendurou >60 s; o 3.5 Super VL respondeu
+                # em 0,8 s e fecha pedido com ferramenta. O "Recomendado" segue
+                # o primeiro da PREFERENCIA (apps/agents/runtime/modelos.py).
+                {'value': 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'label': 'Nemotron 3.5 Super (Recomendado)'},
+                {'value': 'nvidia/nemotron-3-ultra-550b-a55b', 'label': 'Nemotron Ultra 550B'},
                 {'value': 'deepseek-ai/deepseek-v4-flash-0731', 'label': 'DeepSeek V4 Flash'},
             ]
         }

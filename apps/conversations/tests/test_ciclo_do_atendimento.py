@@ -146,6 +146,48 @@ class TestMensagemDoClienteNoDiaSeguinte:
         conversa.refresh_from_db()
         assert conversa.mode == Conversation.ConversationMode.AUTO
 
+    def test_humano_de_ontem_volta_com_a_ia_ligada(self, conversa):
+        """18/12, "Promoção hoje": a conversa voltou ao bot nesta mensagem, mas a
+        IA tinha sido decidida ANTES da volta (ainda humana → desligada). O robô
+        respondeu só com regex — "Me conta o que você precisa" e o cardápio."""
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock, patch
+        from apps.automation.services.context_service import AutomationContextService
+        from apps.whatsapp.services.webhook_service import WebhookService
+
+        _humana_desde(conversa, ONTEM_16H - timedelta(days=1),
+                      atendente_respondeu=ONTEM_16H - timedelta(days=1))
+        mensagem = MagicMock(conversation=conversa, id='msg-dia-seguinte',
+                             message_type='text', text_body='Promoção hoje')
+        evento = MagicMock(payload={})
+        visto = {}
+
+        def _orquestrar(self, event, message, llm_enabled, *a, **k):
+            visto['llm'] = llm_enabled
+            return None, None, 0, False
+
+        servico = WebhookService()
+        with patch.object(WebhookService, '_nao_pede_resposta', return_value=False), \
+             patch.object(WebhookService, '_tratar_pedido_de_saida', return_value=False), \
+             patch.object(WebhookService, '_ensure_conversation_attached'), \
+             patch.object(WebhookService, '_update_contact_name'), \
+             patch.object(WebhookService, '_is_transactional_only', return_value=False), \
+             patch.object(WebhookService, '_try_handle_payment_proof', return_value=False), \
+             patch.object(WebhookService, '_try_handle_catalog_order', return_value=False), \
+             patch.object(WebhookService, '_conversa_serializada', return_value=nullcontext()), \
+             patch.object(WebhookService, '_mensagem_superada', return_value=False), \
+             patch.object(WebhookService, '_texto_da_rajada', return_value='Promoção hoje'), \
+             patch.object(WebhookService, '_marcar_processada'), \
+             patch.object(WebhookService, '_run_orchestrator_with_timeout', _orquestrar), \
+             patch.object(WebhookService, '_dispatch_orchestrator_response', return_value=(True, None)), \
+             patch.object(AutomationContextService, 'resolve', return_value=MagicMock()), \
+             patch.object(AutomationContextService, 'is_ai_enabled',
+                          side_effect=lambda context=None, conversation=None, **k:
+                          conversation.mode != Conversation.ConversationMode.HUMAN):
+            servico.post_process_inbound_message(evento, mensagem)
+
+        assert visto['llm'] is True
+
     def test_humano_de_hoje_continua_calando_o_bot(self, conversa):
         from django.utils import timezone
         from apps.whatsapp.services.webhook_service import WebhookService

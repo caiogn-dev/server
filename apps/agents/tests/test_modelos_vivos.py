@@ -105,3 +105,29 @@ class CorpoExtraTests(SimpleTestCase):
     def test_modelo_sem_raciocinio_nao_recebe_a_chave(self):
         self.assertEqual(corpo_extra_do_modelo('gpt-4o-mini'), {})
         self.assertEqual(corpo_extra_do_modelo(None), {})
+
+
+class Morte18DeDezembroTests(SimpleTestCase):
+    """18/12/2026, medido do container de produção:
+
+        nvidia/nemotron-3-ultra-550b-a55b    timeout >60 s (2/2) — era o padrão
+        openai/gpt-oss-20b                   410 Gone (2/2) — era o 2º degrau
+        nvidia/nemotron-3.5-super-vl-120b    0,8 s (2/2); com ferramentas 5–8 s
+                                             e acerta "salada + 2 molhos
+                                             mostarda e mel" em 2/2
+
+    O robô da Cê levou 70–95 s por resposta e mandou "Como posso te ajudar? 👇"
+    à Kellen no meio do pedido.
+    """
+
+    def test_gpt_oss_20b_e_lapide(self):
+        self.assertIn('openai/gpt-oss-20b', MODELOS_APOSENTADOS)
+
+    def test_o_padrao_e_o_super_vl(self):
+        self.assertEqual(MODELO_PADRAO, 'nvidia/nemotron-3.5-super-vl-120b-a12b')
+
+    def test_familia_3_5_tambem_desliga_o_raciocinio(self):
+        """Resposta curta (classificar, JSON do painel): raciocínio ligado come o
+        orçamento de tokens. Medido: 1,6 s desligado contra 5–8 s ligado."""
+        extra = corpo_extra_do_modelo('nvidia/nemotron-3.5-super-vl-120b-a12b')
+        self.assertIs(extra['chat_template_kwargs']['thinking'], False)

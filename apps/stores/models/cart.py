@@ -174,8 +174,8 @@ class StoreCartItem(models.Model):
         escolheu um item com preço próprio, e a promoção do produto base não se
         aplica a ele sem cadastro explícito.
         """
-        if self.variant and self.variant.price:
-            return self.variant.price
+        if self.variant:
+            return self.variant.preco_vigente()
         return self.product.preco_vigente()
 
     @property

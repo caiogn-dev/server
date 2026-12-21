@@ -44,9 +44,10 @@ TIMEOUT_PADRAO = 4
 #: Fica separado de NVIDIA_MODEL_NAME de propósito: o agente conversacional
 #: continua no modelo grande, onde qualidade de texto importa e o tempo é menos
 #: crítico.
-# Pequeno de propósito (latência no caminho do cliente). O llama-3.1-8b,
-# medido em 13/ago, foi aposentado pela NVIDIA; o menor modelo vivo é este.
-MODELO_PADRAO = 'openai/gpt-oss-20b'
+# Rápido de propósito (latência no caminho do cliente). O llama-3.1-8b,
+# medido em 13/ago, foi aposentado pela NVIDIA; o gpt-oss-20b também (410 em
+# 18/dez). O super-vl com raciocínio desligado responde em 0,8 s (18/dez).
+MODELO_PADRAO = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
 
 _ROTULOS = {
     'saudacao': Intencao.SAUDACAO,
