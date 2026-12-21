@@ -544,6 +544,40 @@ class EmailMarketingService:
             reply_to=marca['reply_to'] or None,
         )
 
+    def send_review_invite_email(self, order, to_email: str) -> Dict[str, Any]:
+        """Convite de avaliação por e-mail, quando o WhatsApp não dá (21/12).
+
+        Um botão para a página do pedido, onde a avaliação acontece. Link
+        canônico (`link_da_vitrine`), o mesmo que o WhatsApp manda.
+        """
+        from html import escape
+
+        from apps.automation.textos_de_aviso import oi
+        from apps.stores.services.links_da_vitrine import link_da_vitrine
+
+        marca = marca_da_loja(order.store)
+        link = link_da_vitrine(order.store, f'orders/{order.access_token}')
+        corpo = (
+            f'<p style="font-size:17px;color:#333;line-height:1.6;margin:0;text-align:center;">'
+            f'{escape(oi(order.customer_name))}! Conta pra gente o que achou do pedido '
+            f'<strong>{escape(order.order_number)}</strong>.</p>'
+        )
+        html = moldura(
+            marca,
+            titulo='Como foi seu pedido?',
+            corpo=corpo,
+            cta_texto='Avaliar meu pedido',
+            cta_url=link,
+        )
+        return self.send_single_email(
+            to_email=to_email,
+            subject=f"Como foi seu pedido na {marca['nome']}?",
+            html_content=html,
+            from_name=marca['from_name'],
+            from_email=marca['from_email'],
+            reply_to=marca['reply_to'] or None,
+        )
+
     def send_welcome_email(
         self,
         store_id: str,
