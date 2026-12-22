@@ -28,4 +28,22 @@ def entrega_para_cliente(pedido: StoreOrder, *, agora=None) -> dict | None:
     if antes == 0 and rota.pos_lat is not None and rota.pos_lng is not None:
         entrega['posicao'] = {'lat': float(rota.pos_lat), 'lng': float(rota.pos_lng)}
         entrega['posicao_em'] = rota.pos_em.isoformat() if rota.pos_em else None
+        # A casinha do cliente no mapa. Só junto com o mapa: o link do pedido
+        # circula, e fora disso o pino da casa não sai (T12, 22/12).
+        destino = _destino(parada, pedido)
+        if destino:
+            entrega['destino'] = destino
     return entrega
+
+
+def _destino(parada, pedido) -> dict | None:
+    """O ponto para onde o entregador vai (a parada), ou o pino do pedido."""
+    for lat, lng in ((parada.lat, parada.lng), (pedido.delivery_lat, pedido.delivery_lng)):
+        if lat is not None and lng is not None:
+            return {'lat': float(lat), 'lng': float(lng)}
+    endereco = pedido.delivery_address if isinstance(pedido.delivery_address, dict) else {}
+    try:
+        lat, lng = float(endereco['lat']), float(endereco['lng'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {'lat': lat, 'lng': lng} if (lat, lng) != (0.0, 0.0) else None

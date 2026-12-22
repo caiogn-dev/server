@@ -21,7 +21,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.throttling import AnonRateThrottle
 
 from apps.stores.models import Store, StoreOrder, StoreIntegration
-from apps.stores.services import checkout_service, mp_orders
+from apps.stores.services import checkout_service, mp_orders, pedido_publico
 from apps.stores.services.realtime_service import broadcast_order_event
 
 logger = logging.getLogger(__name__)
@@ -550,14 +550,14 @@ class PaymentStatusView(APIView):
                 'total': float(order.total),
                 'total_amount': float(order.total),
                 'delivery_method': order.delivery_method,
-                'delivery_address': order.delivery_address,
+                'delivery_address': pedido_publico.endereco_publico(order.delivery_address),
                 'items': items,
                 'created_at': order.created_at.isoformat(),
                 'paid_at': order.paid_at.isoformat() if order.paid_at else None,
             }
             
-            # Include PIX data if available
-            if order.payment_method == 'pix':
+            # PIX só enquanto falta pagar: o link circula (T12, 22/12).
+            if pedido_publico.mostra_pix(order):
                 response_data['pix_code'] = order.pix_code or ''
                 response_data['pix_qr_code'] = order.pix_qr_code or ''
                 response_data['payment'] = {
@@ -618,6 +618,20 @@ class OrderByTokenView(APIView):
                     'image_url': foto_do_item(item),
                 })
             
+            # O link circula: endereço em texto, o pino da casa só na vez do
+            # cliente na rota, PIX só enquanto falta pagar e, encerrado há mais
+            # de 7 dias, só o resumo e a avaliação (T12/T13, 22/12).
+            encerrado = pedido_publico.encerrado_ha_tempo(order)
+            entrega = None
+            if not encerrado:
+                # Módulo de entregas (09/12): o mapa do entregador só aparece
+                # quando é a vez deste cliente.
+                from apps.entregas.services import cliente as entregas_cliente
+                try:
+                    entrega = entregas_cliente.entrega_para_cliente(order)
+                except Exception:
+                    logger.exception('entregas: entrega do pedido %s', order.pk)
+
             # Build response
             response_data = {
                 'order_id': str(order.id),
@@ -641,13 +655,15 @@ class OrderByTokenView(APIView):
                 'tax': float(order.tax) if order.tax else 0,
                 'total': float(order.total),
                 'delivery_method': order.delivery_method,
-                'delivery_address': order.delivery_address,
-                'delivery_notes': order.delivery_notes,
-                'customer_notes': order.customer_notes,
-                'tracking_code': order.tracking_code,
-                'tracking_url': order.tracking_url or order.external_delivery_url,
+                'delivery_address': None if encerrado else pedido_publico.endereco_publico(
+                    order.delivery_address, (entrega or {}).get('destino')),
+                'delivery_notes': '' if encerrado else order.delivery_notes,
+                'customer_notes': '' if encerrado else order.customer_notes,
+                'tracking_code': '' if encerrado else order.tracking_code,
+                'tracking_url': None if encerrado else (order.tracking_url or order.external_delivery_url),
                 'carrier': order.carrier or order.external_delivery_provider,
-                'delivery_quote': (order.metadata or {}).get('delivery_quote', {}),
+                'delivery_quote': {} if encerrado else pedido_publico.cotacao_publica(
+                    (order.metadata or {}).get('delivery_quote')),
                 'loyalty_reward': (order.metadata or {}).get('loyalty_reward', {}),
                 'items': items,
                 'created_at': order.created_at.isoformat(),
@@ -665,8 +681,7 @@ class OrderByTokenView(APIView):
                 'scheduled_time': order.scheduled_time or None,
             }
 
-            # Include PIX data if available
-            if order.payment_method == 'pix':
+            if pedido_publico.mostra_pix(order):
                 response_data['pix_code'] = order.pix_code or ''
                 response_data['pix_qr_code'] = order.pix_qr_code or ''
                 response_data['pix_expires_at'] = order.pix_expires_at.isoformat() if order.pix_expires_at else None
@@ -679,15 +694,7 @@ class OrderByTokenView(APIView):
                     CheckoutService.get_payment_credentials(order.store)
                 )
 
-            # Módulo de entregas (09/12): a rota do pedido; o mapa do entregador
-            # só aparece quando é a vez deste cliente.
-            from apps.entregas.services import cliente as entregas_cliente
-            try:
-                response_data['entrega'] = entregas_cliente.entrega_para_cliente(order)
-            except Exception:
-                logger.exception('entregas: entrega do pedido %s', order.pk)
-                response_data['entrega'] = None
-
+            response_data['entrega'] = entrega
             return Response(response_data)
         
         except StoreOrder.DoesNotExist:
