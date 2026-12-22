@@ -695,6 +695,15 @@ def rodar_vigias():
     return tick()
 
 
+@shared_task(name='apps.stores.tasks.avisar_nota_baixa', ignore_result=True)
+def avisar_nota_baixa(avaliacao_id: str):
+    """Vigia "Avaliação de 1 a 3". Ver `apps/stores/vigias/nota_baixa.py`."""
+    from apps.stores.vigias.nota_baixa import avisar
+
+    aviso = avisar(avaliacao_id)
+    return str(aviso.id) if aviso else None
+
+
 @shared_task(bind=True, name='stores.revalidar_cardapio', max_retries=2, default_retry_delay=5)
 def revalidar_cardapio(self, slug: str):
     """Pede ao cardapidex-web que refaça a página da loja agora.

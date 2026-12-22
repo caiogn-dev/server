@@ -391,3 +391,12 @@ def ativar_plano_quando_a_venda_e_paga(sender, instance, update_fields, **kwargs
         return  # Pix ativa no webhook, antes de a venda nascer paga.
     from apps.stores.services.plano_de_saladas import PlanoDeSaladas
     PlanoDeSaladas.ativar_pela_venda(instance)
+
+
+@receiver(post_save, sender='stores.StoreReview')
+def avisar_dono_de_nota_baixa(sender, instance, **kwargs):
+    """Nota de 1 a 3 → aviso ao dono pelo canal dos vigias, depois de alguns minutos
+    (o motivo costuma chegar logo depois do voto do WhatsApp). Ver `vigias/nota_baixa.py`."""
+    from apps.stores.vigias.nota_baixa import agendar
+
+    agendar(instance)

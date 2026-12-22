@@ -14,6 +14,8 @@ CATALOGO = (
      'exemplo': 'Magnífico Camarão: margem de 28% na semana (custo R$ 25,00 para preço médio R$ 34,90).'},
     {'tipo': 'sem_custo', 'nome': 'Sabor sem custo', 'icone': 'circle-dollar-sign', 'quando': 'Uma vez por semana',
      'exemplo': '2 itens vendidos na semana sem custo cadastrado (19% da receita): Tilápia, Almôndega.'},
+    {'tipo': 'nota_baixa', 'nome': 'Avaliação de 1 a 3', 'icone': 'star', 'quando': 'Na hora',
+     'exemplo': 'Nota 2 no pedido #CE-2612219377 — Marina: “Atrasou · Veio frio” (Entrega 1).'},
 )
 
 TIPOS = frozenset(item['tipo'] for item in CATALOGO)
