@@ -8,7 +8,7 @@ FATOR_RUA = 1.3               # linha reta × fator ≈ caminho de rua (plano B)
 VELOCIDADE_APROX_KMH = 25     # moto na cidade, para o tempo do plano B
 RECALCULO_MINIMO_S = 20       # recomendação não recalcula mais rápido que isso
 CODIGO_VALIDADE_MIN = 30      # código de 6 dígitos para entrar no app
-PAGAMENTO_PADRAO = {'base': '8.00', 'por_km': '1.00', 'km_incluidos': '3'}  # dono, 08/12
+PAGAMENTO_PADRAO = {'base': '8.00', 'por_km': '0.00', 'km_incluidos': '3'}  # dono, 22/12: R$ 8 fixo por entrega, qualquer km (antes, 08/12: +R$ 1/km acima de 3 km). Só o entregador; o preço do cliente segue por km.
 COR_NEUTRA = '#71717A'
 ERROS_DE_CODIGO_POR_MINUTO = 30  # todas as tentativas erradas de entrar no app, somadas
 

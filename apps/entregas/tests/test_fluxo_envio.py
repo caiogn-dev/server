@@ -38,7 +38,7 @@ def test_envia_rota_numerada_e_marca_quem_leva(ce, agriao, felipe, pronto_ce, pr
 def test_parada_guarda_endereco_km_e_estimativa(ce, felipe):
     p = _pedido(ce, status='ready', metadata={'delivery_quote': {'distance_km': 5.4}})
     parada = enviar_rota(ce, felipe, [[p]]).paradas.get()
-    assert str(parada.km) == '5.40' and str(parada.estimativa) == '10.40'
+    assert str(parada.km) == '5.40' and str(parada.estimativa) == '8.00'  # R$ 8 fixo (dono 22/12)
     assert parada.endereco.startswith('Quadra') and parada.lat == p.delivery_lat
 
 

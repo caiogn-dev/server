@@ -122,7 +122,10 @@ def test_eta_soma_trechos_e_porta():
     assert etas(base, [600, 300]) == [base + timedelta(seconds=600), base + timedelta(seconds=900, minutes=3)]
 
 
-@pytest.mark.parametrize('km,valor', [(2, '8.00'), (3, '8.00'), (5.4, '10.40'), (None, None)])
+# Dono 22/12: "o preço fixo para o entregador vai ficar 8,00 por entrega" —
+# R$ 8 em qualquer distância (antes, 08/12: +R$ 1/km acima de 3 km). Só o
+# repasse; o preço do cliente segue por km.
+@pytest.mark.parametrize('km,valor', [(2, '8.00'), (3, '8.00'), (5.4, '8.00'), (11.07, '8.00'), (None, None)])
 def test_estimativa_padrao(km, valor):
     v = estimativa_ao_entregador(None, km, PAGAMENTO_PADRAO)
     assert (str(v) if v is not None else None) == valor

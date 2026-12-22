@@ -23,7 +23,7 @@ def _url(loja):
 def test_casa_com_entregador_recebe_a_regra_padrao(ce, felipe):
     r = _cli(ce).get(_url(ce))
     assert r.status_code == 200
-    assert r.data['repasse'] == {'base': '8.00', 'por_km': '1.00', 'km_incluidos': '3'}
+    assert r.data['repasse'] == {'base': '8.00', 'por_km': '0.00', 'km_incluidos': '3'}
 
 
 def test_marca_do_grupo_usa_a_regra_da_loja_base(ce, agriao, felipe):
@@ -31,7 +31,7 @@ def test_marca_do_grupo_usa_a_regra_da_loja_base(ce, agriao, felipe):
     ce.save(update_fields=['metadata'])
     r = _cli(agriao).get(_url(agriao))
     assert r.status_code == 200
-    assert r.data['repasse'] == {'base': '9.50', 'por_km': '1.00', 'km_incluidos': '3'}
+    assert r.data['repasse'] == {'base': '9.50', 'por_km': '0.00', 'km_incluidos': '3'}
 
 
 def test_loja_sem_entregador_proprio_nao_tem_repasse(vizinha):
