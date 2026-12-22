@@ -39,6 +39,23 @@ def endereco_publico(endereco, destino: dict | None = None):
     return texto
 
 
+CAMPOS_DA_ESCOLHA = ('group_name', 'product_name', 'variant_name', 'quantity')
+
+
+def escolhas_do_combo(item) -> list:
+    """Pratos escolhidos no combo deste item, só com o que se lê (sem sku nem ids).
+
+    Lista vazia quando o item não é combo. Usa `item.combo_selections`
+    (prefetch no by-token).
+    """
+    escolhas = []
+    for selecao in item.combo_selections.all():
+        for linha in selecao.selected_variants_data or []:
+            if isinstance(linha, dict):
+                escolhas.append({campo: linha.get(campo, '') for campo in CAMPOS_DA_ESCOLHA})
+    return escolhas
+
+
 def cotacao_publica(cotacao) -> dict:
     if not isinstance(cotacao, dict):
         return {}

@@ -596,7 +596,7 @@ class OrderByTokenView(APIView):
         """Get order by access token."""
         try:
             order = StoreOrder.objects.select_related('store').prefetch_related(
-                'items__product', 'items__variant__product').get(
+                'items__product', 'items__variant__product', 'items__combo_selections').get(
                 access_token=access_token
             )
             
@@ -619,6 +619,11 @@ class OrderByTokenView(APIView):
                     # O app abre o detalhe por aqui: sem foto, item virava "-".
                     'image_url': foto_do_item(item),
                 })
+                # Combo: os pratos escolhidos (a página do pedido é o único
+                # detalhe desde que o modal de "Minha conta" saiu, 22/12).
+                escolhas = pedido_publico.escolhas_do_combo(item)
+                if escolhas:
+                    items[-1]['selected_variants_data'] = escolhas
             
             # O link circula: endereço em texto, o pino da casa só na vez do
             # cliente na rota, PIX só enquanto falta pagar e, encerrado há mais
