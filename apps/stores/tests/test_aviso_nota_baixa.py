@@ -3,8 +3,8 @@
 Nota de 1 a 3 entrava no banco e ninguém ficava sabendo: a nota 3 de 21/12
 está lá sem motivo e sem aviso. Agora a loja com vigia ligado recebe, uma vez
 por avaliação, "Nota 2 no pedido #X" com o motivo e o link do pedido no
-painel — pelo mesmo canal do resumo da manhã (WhatsApp se der, painel sempre,
-e-mail se cadastrado).
+painel — no painel e por e-mail. Pelo WhatsApp NÃO (dono, 22/12: "WhatsApp
+não quero gastar dinheiro com isso"; a Meta cobra até a mensagem na janela).
 
 O aviso espera alguns minutos: o robô pede o motivo logo depois do voto, e o
 motivo é o que o dono precisa ler.
@@ -16,7 +16,6 @@ from django.test import TestCase, override_settings
 
 from apps.stores.models import Store, StoreOrder, StoreReview, VigiaAviso, VigiaConfig
 from apps.stores.vigias import nota_baixa
-from apps.stores.vigias.canal_do_dono import Entrega
 
 User = get_user_model()
 
@@ -71,52 +70,57 @@ class AvisoDeNotaBaixaTests(TestCase):
             )
 
     def _avisar(self):
-        with patch('apps.stores.vigias.canal_do_dono.entregar',
-                   return_value=Entrega('enviado', 'texto', mensagem_id='wamid.1')) as entregar, \
+        with patch('apps.stores.vigias.canal_do_dono.entregar') as whatsapp, \
              patch('apps.stores.vigias.por_email.enviar', return_value=True) as email:
             resultado = nota_baixa.avisar(str(self.av.id))
-        return resultado, entregar, email
+        self.whatsapp = whatsapp
+        return resultado, email
 
-    def test_avisa_o_dono_com_numero_motivo_e_link(self):
-        resultado, entregar, email = self._avisar()
+    def test_avisa_o_dono_no_painel_e_por_email_com_numero_motivo_e_link(self):
+        resultado, email = self._avisar()
 
         self.assertIsNotNone(resultado)
-        entregar.assert_called_once()
-        loja, telefone, texto, linha = entregar.call_args.args
-        self.assertEqual(loja, self.loja)
-        self.assertEqual(telefone, '5563999112233')
-        self.assertIn(f'#{self.pedido.order_number}', texto)
-        self.assertIn('Nota 2', texto)
-        self.assertIn('Atrasou · Veio frio — chegou 40 min depois', texto)
-        self.assertIn('Marina', texto)
-        self.assertIn(f'https://painel.exemplo.com/orders/{self.pedido.id}', texto)
-        self.assertNotIn('\n', linha)  # a linha vai no modelo, que recusa quebra de linha
-
         aviso = VigiaAviso.objects.get(store=self.loja, tipo='nota_baixa')
         self.assertEqual(aviso.chave, f'nota_baixa:{self.av.id}')
-        self.assertIn(f'#{self.pedido.order_number}', aviso.titulo)
+        self.assertEqual(aviso.titulo, f'Nota 2 no pedido #{self.pedido.order_number}')
+        self.assertIn('Marina', aviso.texto)
+        self.assertIn('Atrasou · Veio frio — chegou 40 min depois', aviso.texto)
         self.assertEqual(aviso.dados['nota'], 2)
+        self.assertEqual(aviso.dados['link'], f'https://painel.exemplo.com/orders/{self.pedido.id}')
+
         email.assert_called_once()
-        self.assertEqual(email.call_args.args[1], 'dono@loja.com')
+        loja, para, turno, _dia, avisos = email.call_args.args
+        self.assertEqual((loja, para, turno), (self.loja, 'dono@loja.com', 'alerta'))
+        self.assertEqual(avisos, [aviso])
+
+    def test_nao_usa_o_whatsapp(self):
+        self._avisar()
+        self.whatsapp.assert_not_called()
+
+    def test_sem_email_fica_so_no_painel(self):
+        VigiaConfig.objects.filter(pk=self.config.pk).update(email='')
+        resultado, email = self._avisar()
+        self.assertIsNotNone(resultado)
+        email.assert_not_called()
+        self.whatsapp.assert_not_called()
 
     def test_sem_motivo_diz_que_o_cliente_nao_explicou(self):
         StoreReview.objects.filter(pk=self.av.pk).update(comment='')
-        _, entregar, _ = self._avisar()
-        self.assertIn('sem dizer o motivo', entregar.call_args.args[2])
+        self._avisar()
+        self.assertIn('sem dizer o motivo', VigiaAviso.objects.get(tipo='nota_baixa').texto)
 
     def test_uma_vez_so_por_avaliacao(self):
         self._avisar()
-        segundo, entregar, email = self._avisar()
+        segundo, email = self._avisar()
         self.assertIsNone(segundo)
-        entregar.assert_not_called()
         email.assert_not_called()
         self.assertEqual(VigiaAviso.objects.filter(tipo='nota_baixa').count(), 1)
 
     def test_nota_que_subiu_antes_do_aviso_nao_avisa(self):
         StoreReview.objects.filter(pk=self.av.pk).update(rating=5)
-        resultado, entregar, _ = self._avisar()
+        resultado, email = self._avisar()
         self.assertIsNone(resultado)
-        entregar.assert_not_called()
+        email.assert_not_called()
 
     def test_vigia_desligado_pausado_ou_tipo_desligado_nao_avisa(self):
         from django.utils import timezone
@@ -125,30 +129,23 @@ class AvisoDeNotaBaixaTests(TestCase):
             VigiaConfig.objects.filter(pk=self.config.pk).update(
                 **{'ativo': True, 'pausado_em': None, 'desligados': [], **mudanca},
             )
-            resultado, entregar, _ = self._avisar()
+            resultado, email = self._avisar()
             self.assertIsNone(resultado, mudanca)
-            entregar.assert_not_called()
+            email.assert_not_called()
         self.assertFalse(VigiaAviso.objects.filter(tipo='nota_baixa').exists())
 
     def test_loja_sem_vigia_nao_avisa(self):
         self.config.delete()
-        resultado, entregar, _ = self._avisar()
+        resultado, email = self._avisar()
         self.assertIsNone(resultado)
-        entregar.assert_not_called()
+        email.assert_not_called()
 
     def test_avaliacao_apagada_nao_quebra(self):
         av_id = str(self.av.id)
         self.av.delete()
-        with patch('apps.stores.vigias.canal_do_dono.entregar') as entregar:
+        with patch('apps.stores.vigias.por_email.enviar') as email:
             self.assertIsNone(nota_baixa.avisar(av_id))
-        entregar.assert_not_called()
-
-    def test_whatsapp_falhou_o_aviso_fica_no_painel(self):
-        with patch('apps.stores.vigias.canal_do_dono.entregar',
-                   return_value=Entrega('so_painel', 'painel', erro='sem janela')), \
-             patch('apps.stores.vigias.por_email.enviar', return_value=True):
-            nota_baixa.avisar(str(self.av.id))
-        self.assertTrue(VigiaAviso.objects.filter(tipo='nota_baixa').exists())
+        email.assert_not_called()
 
     def test_tipo_aparece_no_catalogo_dos_vigias(self):
         from apps.stores.vigias.catalogo import TIPOS

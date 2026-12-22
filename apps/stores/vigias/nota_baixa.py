@@ -1,10 +1,12 @@
 """Vigia "Avaliação de 1 a 3": avisa o dono, uma vez por avaliação.
 
 Antes, nota baixa entrava no banco e ninguém ficava sabendo (a nota 3 de 21/12
-está lá sem motivo e sem aviso). O aviso vai pelo mesmo canal do resumo da
-manhã — WhatsApp se a conversa estiver aberta ou o modelo aprovado, painel
-sempre, e-mail se cadastrado — e respeita o vigia ligado, a pausa ("PARAR
-AVISOS") e o tipo desligado no painel.
+está lá sem motivo e sem aviso). O aviso fica no painel e vai por e-mail, se
+cadastrado, e respeita o vigia ligado, a pausa ("PARAR AVISOS") e o tipo
+desligado no painel.
+
+Pelo WhatsApp NÃO: desde 01/10 a Meta cobra até a mensagem dentro da janela de
+24 h, e o dono não quer gastar com isso (22/12).
 
 Espera alguns minutos antes de avisar: o voto do WhatsApp chega sem motivo e o
 robô pede o motivo logo em seguida. Avisar na hora mandaria só "nota 2" — o
@@ -17,7 +19,7 @@ import logging
 from django.conf import settings
 from django.db import IntegrityError, transaction
 
-from apps.stores.vigias import canal_do_dono, por_email
+from apps.stores.vigias import por_email
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +40,8 @@ def link_do_pedido(pedido) -> str:
     return f'{painel}/orders/{pedido.id}'
 
 
-def compor(avaliacao) -> tuple[str, str, str, str]:
-    """(título, texto do painel, mensagem do WhatsApp, linha única do modelo)."""
+def compor(avaliacao) -> tuple[str, str]:
+    """(título, texto do painel e do e-mail)."""
     pedido = avaliacao.order
     quem = (avaliacao.customer_name or pedido.customer_name or 'O cliente').strip()
     titulo = f'Nota {avaliacao.rating} no pedido #{pedido.order_number}'
@@ -49,17 +51,8 @@ def compor(avaliacao) -> tuple[str, str, str, str]:
         f'{nome} {getattr(avaliacao, campo)}' for campo, nome in PILARES
         if getattr(avaliacao, campo, None) is not None
     )
-    link = link_do_pedido(pedido)
-
     texto = f'{quem}: {explicacao}' + (f' ({pilares})' if pilares else '')
-    mensagem = '\n'.join(filter(None, [
-        f'⭐ {titulo} — {quem}',
-        explicacao if motivo else 'Deu a nota sem dizer o motivo.',
-        pilares,
-        link,
-    ]))
-    linha = f'{titulo} — {texto}. {link}'
-    return titulo, texto, mensagem, linha
+    return titulo, texto
 
 
 def _config_ligada(loja):
@@ -84,7 +77,7 @@ def avisar(avaliacao_id: str):
     if config is None:
         return None
 
-    titulo, texto, mensagem, linha = compor(avaliacao)
+    titulo, texto = compor(avaliacao)
     try:
         with transaction.atomic():  # savepoint: a repetição não estraga a transação de quem chamou
             aviso = VigiaAviso.objects.create(
@@ -96,11 +89,10 @@ def avisar(avaliacao_id: str):
     except IntegrityError:
         return None  # já avisado (a tarefa roda a cada salvamento de nota baixa)
 
-    entrega = canal_do_dono.entregar(loja, config.telefone, mensagem, linha)
-    if config.email:
-        por_email.enviar(loja, config.email, 'alerta', aviso.criado_em.date(), [aviso])
-    logger.info('[vigia] nota baixa %s na loja %s: %s por %s', avaliacao.id, loja.id,
-                entrega.status, entrega.canal)
+    enviado = bool(config.email) and por_email.enviar(
+        loja, config.email, 'alerta', aviso.criado_em.date(), [aviso])
+    logger.info('[vigia] nota baixa %s na loja %s: painel%s', avaliacao.id, loja.id,
+                ' + e-mail' if enviado else '')
     return aviso
 
 
