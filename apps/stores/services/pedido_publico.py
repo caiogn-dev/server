@@ -23,19 +23,15 @@ CAMPOS_DA_COTACAO = ('zone_name', 'fee', 'delivery_fee', 'estimated_minutes', 'd
 PAGAMENTO_RESOLVIDO = frozenset({'paid', 'refunded', 'partially_refunded', 'cancelled'})
 
 
-def endereco_publico(endereco, destino: dict | None = None):
-    """Endereço em texto. `destino` ({lat, lng}) só quando é a vez do cliente na rota.
-
-    A coordenada vai também aqui enquanto o web lê a casinha de
-    `delivery_address.lat/lng`; o lugar certo é `entrega.destino`.
+def endereco_publico(endereco):
+    """Endereço só em texto. O pino da casa sai em `entrega.destino`, e só na vez
+    do cliente na rota (a cópia em `delivery_address.lat/lng` saiu em 22/12).
     """
     if not endereco or not isinstance(endereco, dict):
         return endereco or None
     texto = {campo: endereco[campo] for campo in CAMPOS_DO_ENDERECO if campo in endereco}
     if not texto.get('street'):
         texto.update({campo: endereco[campo] for campo in CAMPOS_DE_RESERVA if endereco.get(campo)})
-    if destino:
-        texto.update(lat=destino['lat'], lng=destino['lng'])
     return texto
 
 

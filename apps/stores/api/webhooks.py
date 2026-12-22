@@ -662,8 +662,7 @@ class OrderByTokenView(APIView):
                 'tax': float(order.tax) if order.tax else 0,
                 'total': float(order.total),
                 'delivery_method': order.delivery_method,
-                'delivery_address': None if encerrado else pedido_publico.endereco_publico(
-                    order.delivery_address, (entrega or {}).get('destino')),
+                'delivery_address': None if encerrado else pedido_publico.endereco_publico(order.delivery_address),
                 'delivery_notes': '' if encerrado else order.delivery_notes,
                 'customer_notes': '' if encerrado else order.customer_notes,
                 'tracking_code': '' if encerrado else order.tracking_code,

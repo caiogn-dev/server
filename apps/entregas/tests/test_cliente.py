@@ -65,8 +65,9 @@ def test_na_vez_ve_o_entregador(rota_na_rua_de_tres):
 def test_coordenada_da_casa_so_na_vez_do_cliente(client, rota_na_rua_de_tres):
     """O link do pedido circula: o pino da casa só sai quando o mapa aparece (T12, 22/12).
 
-    Enquanto o web antigo lê a casinha de `delivery_address.lat/lng`, a
-    coordenada vai também ali — mas só nessa hora.
+    Só em `entrega.destino`. A cópia em `delivery_address.lat/lng` servia ao web
+    antigo e saiu às 15h27 de 22/12, depois de vencer o cache de 4h do HTML: o
+    web lê `entrega.destino` primeiro e os apps não leem coordenada do pedido.
     """
     rota, (p1, p2, p3) = rota_na_rua_de_tres
     antes = client.get(f'/api/v1/stores/orders/by-token/{p3.access_token}/').json()
@@ -78,7 +79,7 @@ def test_coordenada_da_casa_so_na_vez_do_cliente(client, rota_na_rua_de_tres):
     na_vez = client.get(f'/api/v1/stores/orders/by-token/{p3.access_token}/').json()
     destino = na_vez['entrega']['destino']
     assert destino == {'lat': float(p3.delivery_lat), 'lng': float(p3.delivery_lng)}
-    assert (na_vez['delivery_address']['lat'], na_vez['delivery_address']['lng']) == (destino['lat'], destino['lng'])
+    assert 'lat' not in na_vez['delivery_address'] and 'lng' not in na_vez['delivery_address']
     assert 'zip_code' not in na_vez['delivery_address']
 
 
