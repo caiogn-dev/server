@@ -610,6 +610,8 @@ class OrderByTokenView(APIView):
                     # nota por prato chegou ao banco (21/12).
                     'product': str(item.product_id) if item.product_id else None,
                     'product_name': item.product_name,
+                    # "Pedir de novo" pelo link repete o tamanho (22/12).
+                    'variant': str(item.variant_id) if item.variant_id else None,
                     'variant_name': item.variant_name,
                     'quantity': item.quantity,
                     'unit_price': float(item.unit_price),
