@@ -481,9 +481,11 @@ class MessageService:
         audio_url: Optional[str] = None,
         audio_id: Optional[str] = None,
         reply_to: Optional[str] = None,
-        metadata: Optional[Dict] = None
+        metadata: Optional[Dict] = None,
+        voice: bool = False,
+        text_body: str = '',
     ) -> Message:
-        """Send an audio message."""
+        """Send an audio message. `text_body`: o que a nota de voz diz (inbox)."""
         account = self._get_account(account_id)
         api_service = WhatsAppAPIService(account)
 
@@ -492,7 +494,7 @@ class MessageService:
             to=to,
             message_type=Message.MessageType.AUDIO,
             content={'audio_url': audio_url, 'audio_id': audio_id},
-            text_body='',
+            text_body=text_body or '',
             media_url=audio_url or '',
             media_id=audio_id or '',
             context_message_id=reply_to or '',
@@ -500,7 +502,7 @@ class MessageService:
         )
 
         try:
-            response = api_service.send_audio(to=to, audio_url=audio_url, audio_id=audio_id, reply_to=reply_to)
+            response = api_service.send_audio(to=to, audio_url=audio_url, audio_id=audio_id, reply_to=reply_to, voice=voice)
             self._update_message_sent(message, response)
             logger.info(f"Audio message sent: {message.id}")
         except Exception as e:

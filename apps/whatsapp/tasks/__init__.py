@@ -460,6 +460,14 @@ def send_agent_response(
                 metadata={'source': response_source},
             )
         else:
+            # Voz do Dex (22/12): quem mandou áudio ouve a resposta, se a loja
+            # ligou. Qualquer falha devolve False e a resposta sai escrita.
+            from ..services import voz_do_dex
+            if voz_do_dex.responder_em_voz(
+                account_id, formatted_to, response_text, reply_to, {'source': response_source},
+            ):
+                logger.info("Automated response sent to %s via %s (voz)", to, response_source)
+                return
             # Um balão por ideia, como o dono escreve (11/12). O primeiro leva
             # o reply_to (é por ele que a trava acima reconhece o envio).
             import time

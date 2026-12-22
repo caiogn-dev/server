@@ -485,14 +485,17 @@ class WhatsAppAPIService:
         to: str,
         audio_url: Optional[str] = None,
         audio_id: Optional[str] = None,
-        reply_to: Optional[str] = None
+        reply_to: Optional[str] = None,
+        voice: bool = False,
     ) -> Dict[str, Any]:
-        """Send an audio message."""
+        """Send an audio message. `voice=True`: nota de voz (OGG/Opus mono)."""
         audio_data = {}
         if audio_url:
             audio_data['link'] = audio_url
         elif audio_id:
             audio_data['id'] = audio_id
+        if voice:
+            audio_data['voice'] = True
 
         payload = {
             'messaging_product': 'whatsapp',

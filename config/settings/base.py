@@ -509,6 +509,13 @@ ANTHROPIC_MODEL_NAME = os.environ.get('ANTHROPIC_MODEL_NAME', 'claude-3-5-sonnet
 NVIDIA_API_KEY = os.environ.get('NVIDIA_API_KEY', '')
 NVIDIA_API_BASE_URL = os.environ.get('NVIDIA_API_BASE_URL', 'https://integrate.api.nvidia.com/v1')
 NVIDIA_MODEL_NAME = os.environ.get('NVIDIA_MODEL_NAME', 'nvidia/llama-3.1-nemotron-70b-instruct')
+
+# Voz do Dex (ElevenLabs): responde áudio com áudio e transcreve o Instagram.
+# Liga por loja em Store.metadata['atendimento']['voz'] = 'ligado'.
+ELEVENLABS_API_KEY = os.environ.get('ELEVENLABS_API_KEY', '')
+ELEVENLABS_VOZ_DO_DEX = os.environ.get('ELEVENLABS_VOZ_DO_DEX', '')
+ELEVENLABS_MODELO = os.environ.get('ELEVENLABS_MODELO', 'eleven_flash_v2_5')
+ELEVENLABS_MODELO_STT = os.environ.get('ELEVENLABS_MODELO_STT', 'scribe_v1')
 # Modelo dos insights do painel (resumo diário/análise de conversas)
 # O default sai do catálogo medido (apps/agents/runtime/modelos.py) em vez de
 # um nome literal: nome literal aqui é a lápide da próxima aposentadoria.

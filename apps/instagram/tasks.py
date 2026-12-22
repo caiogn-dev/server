@@ -36,11 +36,24 @@ def process_instagram_dm(self, message_id: str):
         return
 
     conversation_id = str(msg.conversation.id)
+    from apps.whatsapp.services import voz_do_dex
+
+    texto = msg.content or ''
+    if msg.message_type == 'AUDIO' and not texto.strip():
+        # Voz do Dex (22/12): o áudio vira texto; o inbox guarda o que foi dito.
+        texto = voz_do_dex.transcrever_do_instagram(msg)
+        if texto:
+            InstagramMessage.objects.filter(id=msg.id).update(content=texto)
+    if not texto.strip():
+        # Sem texto o agente responderia a uma pergunta que ninguém leu.
+        from apps.conversations.services.atendimento_humano import marcar_conversa_como_pendente
+        marcar_conversa_como_pendente(msg.conversation)
+        return
 
     try:
         result = AgentService.get_agent_response(
             agent_id=str(agent.id),
-            message=msg.content or '',
+            message=texto,
             session_id=conversation_id,
             phone_number=msg.conversation.participant_id,
             conversation_id=conversation_id,
@@ -61,6 +74,11 @@ def process_instagram_dm(self, message_id: str):
     try:
         api = InstagramAPI(account)
         direct_service = InstagramDirectService(api)
+        if msg.message_type == 'AUDIO' and voz_do_dex.responder_em_voz_no_instagram(
+            direct_service, conversation_id, account, response_text,
+        ):
+            logger.info(f"process_instagram_dm: response sent in voice for message {message_id}")
+            return
         direct_service.send_text_message(conversation_id, response_text)
         logger.info(f"process_instagram_dm: response sent for message {message_id}")
     except Exception as e:

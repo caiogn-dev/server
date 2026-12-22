@@ -174,3 +174,7 @@ LOGGING['handlers']['file'] = {'class': 'logging.NullHandler'}  # noqa: F405
 # Ligado, ele troca a credencial de TODOS os apps e quebra os testes de app.
 IFOOD_HOMOLOGACAO_CLIENT_ID = ''
 IFOOD_HOMOLOGACAO_CLIENT_SECRET = ''
+
+# Voz do Dex: teste nunca chama a ElevenLabs de verdade.
+ELEVENLABS_API_KEY = ''
+ELEVENLABS_VOZ_DO_DEX = ''
