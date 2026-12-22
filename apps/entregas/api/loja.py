@@ -17,6 +17,7 @@ from apps.entregas.services.fluxo import (
     RotaInvalida, cancelar_rota, editar_rota, enviar_rota, previa_da_rota, reordenar_paradas, tirar_parada,
 )
 from apps.entregas.services.grupo import entregadores_do_grupo, loja_base, lojas_do_grupo, registros_do_entregador
+from apps.entregas.services.montagem import regra_de_pagamento
 from apps.entregas.services.recomendacao import recomendar
 from apps.stores.api.views.operacao_views import _DaLoja
 from apps.stores.models import Entregador, StoreOrder
@@ -110,6 +111,18 @@ class EntregasView(_DaCasa):
             'rotas': [rota_dict(r, origem) for r in rotas],
             'recomendacao': recomendar(base, dia),
         })
+
+
+class RepasseView(_DaCasa):
+    """Quanto o entregador da casa recebe por parada — o painel compara com o
+    preço da entrega (22/12: Cê cobrava base R$ 7 e pagava R$ 8). Loja sem
+    entregador próprio não tem repasse."""
+
+    def get(self, request, store_slug):
+        base = self.base(request, store_slug)
+        if not entregadores_do_grupo(base):
+            return Response({'repasse': None})
+        return Response({'repasse': regra_de_pagamento(base.metadata)})
 
 
 class RecomendarView(_DaCasa):

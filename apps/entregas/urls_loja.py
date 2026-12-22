@@ -5,6 +5,7 @@ from apps.entregas.api import loja
 
 urlpatterns = [
     path('entregas/', loja.EntregasView.as_view(), name='entregas'),
+    path('entregas/repasse/', loja.RepasseView.as_view(), name='entregas-repasse'),
     path('entregas/recomendar/', loja.RecomendarView.as_view(), name='entregas-recomendar'),
     path('entregas/previa/', loja.PreviaView.as_view(), name='entregas-previa'),
     path('entregas/rotas/', loja.RotasView.as_view(), name='entregas-rotas'),
