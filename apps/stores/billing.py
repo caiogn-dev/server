@@ -10,7 +10,14 @@ from decimal import Decimal
 from django.db.models import Q
 from django.utils import timezone
 
-# Catálogo dos 4 planos. limits.max_products / max_orders_per_month = None => ilimitado.
+#: Adesão dos planos pagos. Dono, 22/12/2026: "a adesão está muito cara,
+#: liquide ela na mensalidade" e "500,00… nós monta a loja em 3 minutos".
+#: Era R$ 1.200 cobrados de uma vez. Agora NÃO é cobrada à parte: entra na
+#: mensalidade em PARCELAS_DA_ADESAO vezes (10 × R$ 50), no PIX e no cartão.
+#: Quem fecha o ano não paga adesão (cobra_adesao).
+ADESAO = Decimal('500.00')
+PARCELAS_DA_ADESAO = 10
+
 # Catálogo dos 4 planos. limits.max_products / max_orders_per_month = None => ilimitado.
 #
 # Escada desenhada em estrategia-monetizacao-2026-08-02.md. Duas decisões que
@@ -48,7 +55,7 @@ PLAN_CATALOG = {
     'starter': {
         'key': 'starter',
         'name': 'Loja',
-        'setup_fee': Decimal('1200.00'),
+        'setup_fee': ADESAO,
         'monthly_price': Decimal('179.00'),
         'charges_setup_fee': True,
         'limits': {
@@ -66,7 +73,7 @@ PLAN_CATALOG = {
     'pro': {
         'key': 'pro',
         'name': 'Loja + WhatsApp',
-        'setup_fee': Decimal('1200.00'),
+        'setup_fee': ADESAO,
         'monthly_price': Decimal('249.00'),
         'charges_setup_fee': True,
         'limits': {
@@ -84,7 +91,7 @@ PLAN_CATALOG = {
     'premium': {
         'key': 'premium',
         'name': 'Rede',
-        'setup_fee': Decimal('1200.00'),
+        'setup_fee': ADESAO,
         'monthly_price': Decimal('549.00'),
         'charges_setup_fee': True,
         'limits': {
@@ -326,6 +333,36 @@ def public_adicionais():
     ]
 
 
+def parcela_da_adesao(plan_key) -> Decimal:
+    """Uma das PARCELAS_DA_ADESAO parcelas da adesão do plano (R$ 50). 0 sem adesão."""
+    if not charges_setup_fee(plan_key):
+        return Decimal('0.00')
+    adesao = Decimal(str(get_plan(plan_key).get('setup_fee') or 0))
+    return (adesao / PARCELAS_DA_ADESAO).quantize(Decimal('0.01'))
+
+
+def parcela_da_adesao_na_fatura(plan_key, billing_cycle, parcelas_pagas):
+    """(valor, número) da parcela da adesão que entra NESTA mensalidade.
+
+    (0, None) quando não entra: chave BILLING_SETUP_FEE_ENABLED desligada,
+    plano sem adesão, ciclo com compromisso (anual) ou as 10 já pagas.
+    """
+    from django.conf import settings
+
+    nada = (Decimal('0.00'), None)
+    if not getattr(settings, 'BILLING_SETUP_FEE_ENABLED', False):
+        return nada
+    if not cobra_adesao(plan_key, billing_cycle):
+        return nada
+    pagas = int(parcelas_pagas or 0)
+    if pagas >= PARCELAS_DA_ADESAO:
+        return nada
+    parcela = parcela_da_adesao(plan_key)
+    if parcela <= 0:
+        return nada
+    return parcela, pagas + 1
+
+
 def annual_price(plan_key):
     """Preço anual do plano (mensal × 10 — paga 10, leva 12). Decimal."""
     return Decimal(str(get_plan(plan_key)['monthly_price'])) * MESES_COBRADOS_NO_ANUAL
@@ -371,6 +408,12 @@ def public_catalog():
         if p['monthly_price'] > 0:
             entry['annual_price'] = float(annual_price(p['key']))
             entry['economia_no_anual'] = float(conta['economia'])
+            # "1 mês + adesão = X" (dono 22/12): a adesão vem diluída, então o
+            # primeiro mês é a mensalidade + UMA parcela, não + a adesão inteira.
+            parcela = parcela_da_adesao(p['key'])
+            entry['parcela_da_adesao'] = float(parcela)
+            entry['parcelas_da_adesao'] = PARCELAS_DA_ADESAO if parcela > 0 else 0
+            entry['primeiro_mes_com_adesao'] = float(Decimal(str(p['monthly_price'])) + parcela)
         out.append(entry)
     return out
 

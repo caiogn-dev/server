@@ -52,6 +52,11 @@ class StoreSubscription(models.Model):
     # portão precisa filtrar lojas por chave numa query só (has_key).
     adicionais = models.JSONField(default=dict, blank=True)
 
+    # Adesão diluída (dono 22/12/2026): quantas das billing.PARCELAS_DA_ADESAO
+    # parcelas já foram pagas, somando PIX e cartão. Mora na assinatura para
+    # que trocar de plano ou de caminho não cobre a adesão duas vezes.
+    adesao_parcelas_pagas = models.PositiveSmallIntegerField(default=0)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

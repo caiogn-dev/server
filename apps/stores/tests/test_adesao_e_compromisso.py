@@ -65,7 +65,8 @@ def test_o_que_o_lojista_economiza_fechando_o_ano():
     custa adesão + 12 mensalidades; o anual custa 10 mensalidades."""
     economia = billing.economia_do_anual('pro')
 
-    assert economia['sem_compromisso'] == Decimal('1200.00') + Decimal('249.00') * 12
+    # A adesão vem do catálogo (R$ 1.200 até 22/12/2026; R$ 500 diluída desde então).
+    assert economia['sem_compromisso'] == billing.ADESAO + Decimal('249.00') * 12
     assert economia['anual'] == Decimal('249.00') * 10
     assert economia['economia'] == economia['sem_compromisso'] - economia['anual']
     assert economia['economia'] > 0
@@ -83,8 +84,8 @@ def test_catalogo_publico_conta_a_oferta_inteira():
     assert pro['annual_price'] == 2490.0
     # Sem isto a tela não tem como dizer "implantação grátis" com honestidade.
     assert pro['adesao_no_anual'] == 0.0
-    assert pro['adesao_no_mensal'] == 1200.0
-    assert pro['economia_no_anual'] == 1200.0 + 249.0 * 12 - 2490.0
+    assert pro['adesao_no_mensal'] == float(billing.ADESAO)
+    assert pro['economia_no_anual'] == float(billing.ADESAO) + 249.0 * 12 - 2490.0
 
     # O plano grátis não inventa oferta nenhuma.
     assert 'annual_price' not in catalogo['free']

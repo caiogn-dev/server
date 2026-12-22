@@ -102,8 +102,10 @@ class FaturaComAdicionalTest(TestCase):
     def setUp(self):
         self.dono = User.objects.create_user('dono_fat', 'dono_fat@x.com', 'x')
         self.loja = Store.objects.create(name='Loja F', slug='loja-fat', plan='pro', owner=self.dono)
+        # Adesão do plano já quitada: aqui só a conta do ADICIONAL importa
+        # (a parcela da adesão diluída tem os testes dela em test_adesao_diluida).
         self.sub = StoreSubscription.objects.create(
-            store=self.loja, plan='pro', adicionais={ETIQUETA: {}},
+            store=self.loja, plan='pro', adicionais={ETIQUETA: {}}, adesao_parcelas_pagas=10,
         )
         self.agora = datetime(2026, 10, 4, tzinfo=dtz.utc)
 

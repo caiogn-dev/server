@@ -206,6 +206,11 @@ app.conf.beat_schedule = {
         'task': 'stores.enforce_subscription_lifecycle',
         'schedule': crontab(hour=4, minute=0),  # diário 04:00
     },
+    # Adesão diluída (22/12/2026): cartão volta à mensalidade cheia após a 10ª parcela.
+    'ajustar-mensalidades-do-cartao': {
+        'task': 'stores.ajustar_mensalidades_do_cartao',
+        'schedule': crontab(hour=4, minute=20),
+    },
 }
 
 

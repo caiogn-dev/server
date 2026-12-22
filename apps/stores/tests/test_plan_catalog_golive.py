@@ -49,10 +49,11 @@ class TestCatalogoDePlanos:
         assert plano['setup_fee'] == Decimal('0.00')
         assert plano['charges_setup_fee'] is False
 
-    def test_implantacao_de_1200_nos_planos_pagos(self):
+    def test_adesao_de_500_nos_planos_pagos(self):
+        # Era R$ 1.200 de uma vez; dono 22/12/2026: R$ 500, diluída na mensalidade.
         for chave in ('starter', 'pro', 'premium'):
             plano = billing.get_plan(chave)
-            assert plano['setup_fee'] == Decimal('1200.00'), chave
+            assert plano['setup_fee'] == Decimal('500.00'), chave
             assert plano['charges_setup_fee'] is True, chave
 
     def test_bot_do_whatsapp_e_o_motivo_de_subir_de_loja_para_loja_whatsapp(self):

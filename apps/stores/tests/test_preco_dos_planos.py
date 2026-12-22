@@ -18,9 +18,10 @@ def test_plano_com_bot_custa_249():
     assert PLAN_CATALOG['pro']['monthly_price'] == Decimal('249.00')
 
 
-def test_implantacao_e_1200_em_todo_plano_pago():
+def test_adesao_e_500_em_todo_plano_pago():
+    # Era R$ 1.200 de uma vez; dono 22/12/2026: R$ 500, diluída em 10× na mensalidade.
     for chave in ('starter', 'pro', 'premium'):
-        assert PLAN_CATALOG[chave]['setup_fee'] == Decimal('1200.00'), chave
+        assert PLAN_CATALOG[chave]['setup_fee'] == Decimal('500.00'), chave
 
 
 def test_gratis_nao_cobra_nada():

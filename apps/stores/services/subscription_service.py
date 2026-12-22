@@ -9,6 +9,8 @@ A cobrança automática no fim do trial é gated por settings.BILLING_AUTOCHARGE
 (default False) — fica pronta mas desligada até validar em sandbox.
 """
 import logging
+from decimal import Decimal
+
 from django.conf import settings
 from django.utils import timezone
 from apps.stores import billing
@@ -49,7 +51,9 @@ def create_subscription(store, plan_key, payer_email, back_url, billing_cycle='m
     Retorna dict { 'init_point', 'preapproval_id' }. Persiste StoreSubscription.
 
     NÃO cobra: o dono precisa abrir o init_point e autorizar o cartão.
-    A adesão (setup_fee) é cobrada à parte (1ª fatura/preference).
+    A adesão vem DILUÍDA (22/12/2026): a recorrência nasce em mensalidade +
+    parcela da adesão e `ajustar_mensalidade_do_cartao` baixa para a
+    mensalidade cheia quando as parcelas acabam. Não há mais cobrança avulsa.
 
     `billing_cycle` decide se a adesão entra: quem fecha 12 meses não paga
     implantação (decisão de 22/09). Hoje este caminho é só mensal — o anual vai
@@ -62,6 +66,9 @@ def create_subscription(store, plan_key, payer_email, back_url, billing_cycle='m
 
     plan = billing.get_plan(plan_key)
     sdk = _sdk()
+    existente = StoreSubscription.objects.filter(store=store).first()
+    parcelas_pagas = existente.adesao_parcelas_pagas if existente else 0
+    parcela, _numero = billing.parcela_da_adesao_na_fatura(plan_key, billing_cycle, parcelas_pagas)
 
     # URL pra onde o MercadoPago manda os eventos da assinatura (preapproval).
     backend = getattr(settings, 'BACKEND_URL', '').rstrip('/')
@@ -72,7 +79,7 @@ def create_subscription(store, plan_key, payer_email, back_url, billing_cycle='m
         'auto_recurring': {
             'frequency': 1,
             'frequency_type': 'months',
-            'transaction_amount': float(plan['monthly_price']),
+            'transaction_amount': float(Decimal(str(plan['monthly_price'])) + parcela),
             'currency_id': 'BRL',
         },
         'back_url': back_url,
@@ -108,34 +115,6 @@ def create_subscription(store, plan_key, payer_email, back_url, billing_cycle='m
     # feature-gates) só muda quando o preapproval for autorizado (apply_preapproval_event).
 
     result = {'init_point': init_point, 'preapproval_id': preapproval_id}
-
-    # Taxa de adesão: preference one-off, gated por killswitch global + toggle do plano.
-    setup_enabled = getattr(settings, 'BILLING_SETUP_FEE_ENABLED', False)
-    setup_fee = plan.get('setup_fee')
-    if setup_enabled and billing.cobra_adesao(plan_key, billing_cycle) and setup_fee is not None:
-        pref_data = {
-            'items': [{
-                'title': f"Adesão Cardapidex {plan['name']} — {store.name}",
-                'quantity': 1,
-                'unit_price': float(setup_fee),
-                'currency_id': 'BRL',
-            }],
-            'back_urls': {'success': back_url, 'pending': back_url, 'failure': back_url},
-            'external_reference': f"setup:{store.slug}",
-        }
-        # Sem notification_url, o evento do pagamento da adesão dependeria só do
-        # webhook global no painel MP. Com ele, o mesmo endpoint da assinatura
-        # recebe o evento e a Task 7 desvia por external_reference 'setup:'.
-        if notification_url:
-            pref_data['notification_url'] = notification_url
-        pref = sdk.preference().create(pref_data)
-        if pref.get('status') in (200, 201):
-            pref_body = pref['response']
-            sub.mp_setup_payment_id = pref_body.get('id', '')
-            sub.save(update_fields=['mp_setup_payment_id'])
-            result['setup_init_point'] = pref_body.get('init_point') or pref_body.get('sandbox_init_point', '')
-        else:
-            logger.error('MP setup-fee preference falhou p/ loja %s: %s', store.slug, pref)
 
     logger.info('Preapproval criado p/ loja %s plano %s: %s', store.slug, plan_key, preapproval_id)
     return result
@@ -192,6 +171,69 @@ def apply_preapproval_event(preapproval_id, mp_status):
     return {'processed': True, 'status': new_status}
 
 
+def _cobrancas_do_cartao(preapproval_id):
+    """(cobranças já feitas, valor atual) do preapproval no MP, ou None se não deu para ler."""
+    try:
+        resp = _sdk().preapproval().get(str(preapproval_id))
+    except Exception as e:  # rede/SDK: quem chama decide, nada quebra
+        logger.error('Falha ao ler preapproval %s: %s', preapproval_id, e)
+        return None
+    if resp.get('status') != 200:
+        logger.error('MP não devolveu o preapproval %s: %s', preapproval_id, resp.get('status'))
+        return None
+    corpo = resp.get('response') or {}
+    cobradas = int((corpo.get('summarized') or {}).get('charged_quantity') or 0)
+    valor = Decimal(str((corpo.get('auto_recurring') or {}).get('transaction_amount') or 0))
+    return cobradas, valor
+
+
+def _parcelas_com_o_cartao(sub, cobradas):
+    """Parcelas pagas somando as cobranças deste cartão (nunca passa de 10)."""
+    return min(billing.PARCELAS_DA_ADESAO, sub.adesao_parcelas_pagas + max(0, cobradas))
+
+
+def guardar_parcelas_do_cartao(sub):
+    """Antes de largar um cartão (troca de plano, cancelamento), soma ao contador
+    as parcelas da adesão que ele já cobrou — o próximo caminho cobra só o resto."""
+    if not sub or not sub.mp_preapproval_id or sub.adesao_parcelas_pagas >= billing.PARCELAS_DA_ADESAO:
+        return
+    lido = _cobrancas_do_cartao(sub.mp_preapproval_id)
+    if lido is None:
+        return
+    novas = _parcelas_com_o_cartao(sub, lido[0])
+    if novas != sub.adesao_parcelas_pagas:
+        sub.adesao_parcelas_pagas = novas
+        sub.save(update_fields=['adesao_parcelas_pagas'])
+
+
+def ajustar_mensalidade_do_cartao(sub):
+    """Cartão com a adesão diluída: quando as 10 parcelas se completam, a
+    recorrência baixa para a mensalidade cheia. Roda todo dia
+    (tasks.ajustar_mensalidades_do_cartao); idempotente."""
+    if not sub or not sub.mp_preapproval_id or billing.is_billing_exempt(sub.store):
+        return {'ajustado': False, 'motivo': 'fora'}
+    if sub.adesao_parcelas_pagas >= billing.PARCELAS_DA_ADESAO:
+        return {'ajustado': False, 'motivo': 'quitada'}
+    lido = _cobrancas_do_cartao(sub.mp_preapproval_id)
+    if lido is None:
+        return {'ajustado': False, 'motivo': 'mp_indisponivel'}
+    cobradas, valor_atual = lido
+    if _parcelas_com_o_cartao(sub, cobradas) < billing.PARCELAS_DA_ADESAO:
+        return {'ajustado': False, 'motivo': 'faltam_parcelas'}
+    mensal = Decimal(str(billing.get_plan(sub.plan)['monthly_price']))
+    if valor_atual > mensal:
+        resp = _sdk().preapproval().update(sub.mp_preapproval_id, {
+            'auto_recurring': {'transaction_amount': float(mensal), 'currency_id': 'BRL'},
+        })
+        if resp.get('status') not in (200, 201):
+            logger.error('MP recusou baixar a recorrência %s: %s', sub.mp_preapproval_id, resp)
+            return {'ajustado': False, 'motivo': 'mp_recusou'}
+    sub.adesao_parcelas_pagas = billing.PARCELAS_DA_ADESAO
+    sub.save(update_fields=['adesao_parcelas_pagas'])
+    logger.info('Adesão quitada no cartão: loja %s volta a %s/mês', sub.store.slug, mensal)
+    return {'ajustado': True}
+
+
 def cancel_subscription(store):
     """Cancela o preapproval no MP e marca a assinatura como canceled."""
     # Loja isenta NÃO pode ter o preapproval no MP tocado nem o plano resetado:
@@ -202,6 +244,7 @@ def cancel_subscription(store):
     if not sub:
         raise SubscriptionError('Loja sem assinatura.')
     if sub.mp_preapproval_id:
+        guardar_parcelas_do_cartao(sub)
         try:
             _sdk().preapproval().update(sub.mp_preapproval_id, {'status': 'cancelled'})
         except Exception as e:
@@ -226,6 +269,7 @@ def change_plan(store, new_plan, payer_email, back_url):
         raise SubscriptionError('Plano inválido.')
     existing = StoreSubscription.objects.filter(store=store).first()
     if existing and existing.mp_preapproval_id:
+        guardar_parcelas_do_cartao(existing)
         try:
             _sdk().preapproval().update(existing.mp_preapproval_id, {'status': 'cancelled'})
         except Exception as e:

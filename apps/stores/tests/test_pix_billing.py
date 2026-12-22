@@ -71,7 +71,10 @@ class GenerateInvoiceTest(TestCase):
         # esteve travado como literal em 4 arquivos de teste ao mesmo tempo, e
         # quando ele mudou de 329 para 249 os quatro quebraram junto.
         mensal = float(billing.get_plan("pro")["monthly_price"])
-        self.assertEqual(float(inv.amount), mensal)
+        # Desde 22/12/2026 a 1ª mensalidade traz a 1ª parcela da adesão (quando
+        # a chave BILLING_SETUP_FEE_ENABLED está ligada) — mesma regra da fatura.
+        parcela, _n = billing.parcela_da_adesao_na_fatura("pro", "monthly", 0)
+        self.assertEqual(float(inv.amount), mensal + float(parcela))
         self.assertEqual(inv.metadata["kind"], "monthly")
 
     @patch.object(pix_billing_service.mp_orders, "create_order")

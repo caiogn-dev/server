@@ -77,8 +77,15 @@ def generate_invoice(subscription, now=None):
 
     plan = billing.get_plan(subscription.plan)
     adicionais = billing.valor_dos_adicionais(subscription.adicionais, subscription.billing_cycle)
-    amount = _invoice_amount(plan, subscription.billing_cycle) + adicionais["total"]
+    # Adesão diluída (22/12): até a 10ª mensalidade, uma parcela entra junto.
+    parcela, numero_da_parcela = billing.parcela_da_adesao_na_fatura(
+        subscription.plan, subscription.billing_cycle, subscription.adesao_parcelas_pagas,
+    )
+    amount = _invoice_amount(plan, subscription.billing_cycle) + adicionais["total"] + parcela
     kind = "annual" if subscription.billing_cycle == StoreSubscription.BillingCycle.ANNUAL else "monthly"
+    rotulo_da_parcela = (
+        f" + adesão {numero_da_parcela}/{billing.PARCELAS_DA_ADESAO}" if numero_da_parcela else ""
+    )
 
     # Orders API (/v1/orders), igual ao PIX das lojas. A rota antiga
     # (/v1/payments) responde 403 PolicyAgent para esta aplicação desde 19/08 —
@@ -92,7 +99,7 @@ def generate_invoice(subscription, now=None):
         "processing_mode": "automatic",
         "total_amount": valor,
         "external_reference": ext_ref,
-        "description": f"Cardapidex {plan['name']} — {store.name} ({kind})"[:256],
+        "description": f"Cardapidex {plan['name']} — {store.name} ({kind}{rotulo_da_parcela})"[:256],
         "payer": {"email": email_pagador},
         "transactions": {"payments": [{
             "amount": valor,
@@ -141,6 +148,8 @@ def generate_invoice(subscription, now=None):
             # deles (apply_invoice_paid). Sem isso a implantação voltaria
             # todo mês.
             "adicionais": adicionais["chaves"],
+            # Pagá-la conta a parcela da adesão (apply_invoice_paid).
+            **({"adesao_parcela": numero_da_parcela} if numero_da_parcela else {}),
         },
     )
 
@@ -177,6 +186,12 @@ def apply_invoice_paid(store_payment):
     if store.plan != sub.plan:
         store.plan = sub.plan
         store.save(update_fields=["plan"])
+
+    if meta.get("adesao_parcela"):
+        # O número da parcela, não um +1: webhook repetido ou fora de ordem não
+        # conta parcela a mais (a trava de "applied" acima já barra o repetido).
+        sub.adesao_parcelas_pagas = max(sub.adesao_parcelas_pagas, int(meta["adesao_parcela"]))
+        sub.save(update_fields=["adesao_parcelas_pagas"])
 
     quitados = [c for c in meta.get("adicionais") or [] if c in (sub.adicionais or {})]
     if quitados:

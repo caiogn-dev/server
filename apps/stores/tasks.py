@@ -14,6 +14,30 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
+@shared_task(name='stores.ajustar_mensalidades_do_cartao')
+def ajustar_mensalidades_do_cartao():
+    """Diária: cartão com a adesão diluída volta à mensalidade cheia depois da
+    10ª parcela (subscription_service.ajustar_mensalidade_do_cartao)."""
+    from apps.stores import billing
+    from apps.stores.models import StoreSubscription
+    from apps.stores.services import subscription_service
+
+    vivas = (StoreSubscription.objects
+             .filter(status__in=['active', 'trialing', 'past_due'],
+                     adesao_parcelas_pagas__lt=billing.PARCELAS_DA_ADESAO)
+             .exclude(mp_preapproval_id='')
+             .select_related('store')
+             .order_by('created_at'))
+    ajustadas = 0
+    for sub in vivas:
+        try:
+            if subscription_service.ajustar_mensalidade_do_cartao(sub).get('ajustado'):
+                ajustadas += 1
+        except Exception:  # uma loja com erro não pode parar as outras
+            logger.exception('Falha ao ajustar a mensalidade do cartão (assinatura %s)', sub.pk)
+    return {'ajustadas': ajustadas}
+
+
 @shared_task(name='stores.enforce_subscription_lifecycle')
 def enforce_subscription_lifecycle():
     """
