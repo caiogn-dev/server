@@ -3,6 +3,7 @@
 Status do pedido só pelo `OrderService` — é ele que avisa o cliente, o iFood
 (entrega própria) e o quadro do painel.
 """
+import logging
 from datetime import timedelta
 from decimal import Decimal
 
@@ -14,6 +15,8 @@ from apps.entregas.models import Parada, Rota
 from apps.entregas.services.fluxo import RotaInvalida, _rota_travada
 from apps.stores.models import StoreOrder
 from apps.stores.services.order_service import OrderService
+
+logger = logging.getLogger(__name__)
 
 _RESOLVIDOS = ('delivered', 'completed', 'cancelled', 'refunded', 'failed')
 _SAIU_OU_ACABOU = ('out_for_delivery', *_RESOLVIDOS)
@@ -122,6 +125,7 @@ def marcar_entregue(parada: Parada, *, agora=None, conferir_distancia: bool = Fa
             if pedido.status not in _RESOLVIDOS:
                 OrderService().update_status(pedido, 'delivered')
         concluir_se_acabou(atual.rota, agora=agora)
+        _avisar_rota_dinamica(atual.rota)
     parada.refresh_from_db()
     return atual.rota
 
@@ -137,8 +141,18 @@ def marcar_nao_entregue(parada: Parada, motivo: str, *, agora=None) -> Rota:
         atual.status, atual.motivo, atual.resolvida_em = Parada.Status.NAO_ENTREGUE, motivo[:200], agora
         atual.save(update_fields=['status', 'motivo', 'resolvida_em', 'updated_at'])
         concluir_se_acabou(atual.rota, agora=agora)
+        _avisar_rota_dinamica(atual.rota)
     parada.refresh_from_db()
     return atual.rota
+
+
+def _avisar_rota_dinamica(rota: Rota) -> None:
+    """Parada resolvida: a rota dinâmica (sombra) registra. Nunca derruba a baixa."""
+    from apps.entregas.services import desvio
+    try:
+        desvio.parada_resolvida(rota)
+    except Exception:  # noqa: BLE001
+        logger.exception('[desvio] rota %s', rota.pk)
 
 
 def concluir_se_acabou(rota: Rota, *, agora=None) -> bool:

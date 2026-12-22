@@ -18,7 +18,7 @@ from apps.entregas.services.andamento import (
 from apps.entregas.services.chegada import avisar_se_chegando
 from apps.entregas.services.fluxo import RotaInvalida, reordenar_paradas
 from apps.entregas.services.ganhos import ganhos_do_entregador
-from apps.entregas.services import pelo_whatsapp
+from apps.entregas.services import desvio, pelo_whatsapp
 from apps.entregas.services.grupo import registros_do_entregador
 
 logger = logging.getLogger(__name__)
@@ -201,4 +201,8 @@ class PosicaoView(_DoEntregador):
                 avisar_se_chegando(rota)
             except Exception:  # noqa: BLE001 — o aviso nunca derruba o GPS
                 logger.exception('[chegando] rota %s', rota.pk)
+            try:
+                desvio.reagir_a_posicao(rota)
+            except Exception:  # noqa: BLE001 — a detecção de desvio também não
+                logger.exception('[desvio] rota %s', rota.pk)
         return Response(status=204)

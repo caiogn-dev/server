@@ -11,3 +11,10 @@ CODIGO_VALIDADE_MIN = 30      # código de 6 dígitos para entrar no app
 PAGAMENTO_PADRAO = {'base': '8.00', 'por_km': '1.00', 'km_incluidos': '3'}  # dono, 08/12
 COR_NEUTRA = '#71717A'
 ERROS_DE_CODIGO_POR_MINUTO = 30  # todas as tentativas erradas de entrar no app, somadas
+
+# Rota dinâmica (plano 21/12, 04-rota-dinamica.md). Fase sombra: só detecta e registra.
+DESVIO_M = 100                # mais longe que isso do traçado = fora (o polyline corta curvas)
+DESVIO_PINGS = 2              # pings confiáveis seguidos fora do traçado para contar desvio
+DESVIO_PRECISAO_M = 50        # GPS pior que isso não conta nem a favor nem contra
+ETA_FOLGA_S = 120             # ETA da próxima vencido há mais que isso…
+ETA_LONGE_M = 300             # …com o entregador ainda mais longe que isso dela
