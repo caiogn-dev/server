@@ -148,9 +148,25 @@ class ResponderEmVozTest(SimpleTestCase):
     """O gancho do WhatsApp: decide, gera, sobe e manda — ou devolve False."""
 
     def _entrada(self, tipo='audio', voz='ligado'):
+        # Igual à conta de verdade: NÃO tem `.store`; a loja fica no perfil.
+        # Com `mock.Mock(store=loja)` o teste passava e, no ar (23/12), a voz
+        # nunca achava a loja: a Wanny mandou áudio e a resposta saiu escrita.
         loja = mock.Mock(metadata={'atendimento': {'voz': voz}})
-        conta = mock.Mock(store=loja)
+        conta = mock.Mock(spec=['company_profile'], company_profile=mock.Mock(store=loja))
         return mock.Mock(message_type=tipo, account=conta)
+
+    def test_conta_de_verdade_chega_na_loja_pelo_perfil(self):
+        from apps.automation.models import CompanyProfile
+        from apps.whatsapp.models import WhatsAppAccount
+        self.assertFalse(hasattr(WhatsAppAccount, 'store'))
+        WhatsAppAccount._meta.get_field('company_profile')
+        CompanyProfile._meta.get_field('store')
+
+    def test_conta_sem_perfil_vai_escrito(self):
+        entrada = mock.Mock(message_type='audio', account=mock.Mock(spec=[]))
+        ok, falar, _, _ = self._rodar(entrada)
+        self.assertFalse(ok)
+        falar.assert_not_called()
 
     def _rodar(self, entrada, texto='Sai em 30 minutos!', audio=b'OggS-voz', upload={'id': 'mid-1'}):
         from apps.whatsapp.models import Message

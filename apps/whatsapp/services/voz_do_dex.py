@@ -199,6 +199,13 @@ def _guardar_para_o_inbox(mensagem, audio: bytes) -> None:
         logger.warning('[voz_do_dex] áudio enviado, mas não guardado para o inbox', exc_info=True)
 
 
+def _loja_da_conta(conta):
+    """A conta do WhatsApp não tem `.store`: a loja fica no perfil da empresa.
+    Sem perfil (o reverso do 1-para-1 levanta AttributeError), não há loja."""
+    perfil = getattr(conta, 'company_profile', None)
+    return getattr(perfil, 'store', None)
+
+
 def responder_em_voz(account_id: str, to: str, texto: str, reply_to: str, metadata: dict) -> bool:
     """True se a resposta saiu em nota de voz; False = mande o texto."""
     try:
@@ -211,7 +218,7 @@ def responder_em_voz(account_id: str, to: str, texto: str, reply_to: str, metada
         ).select_related('account').first()
         if entrada is None or entrada.message_type != 'audio':
             return False
-        loja = getattr(entrada.account, 'store', None)
+        loja = _loja_da_conta(entrada.account)
         if not loja_fala(loja):
             return False
 
