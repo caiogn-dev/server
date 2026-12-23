@@ -47,6 +47,7 @@ GERAR_PIX = 'apps.whatsapp.services.order_service.WhatsAppOrderService._generate
 COTAR = 'apps.stores.services.unified_delivery_service.UnifiedDeliveryService.calculate_delivery_fee'
 TEXTO = 'apps.whatsapp.services.message_service.MessageService.send_text_message'
 MODELO = 'apps.whatsapp.services.message_service.MessageService.send_template_message'
+PRAZO = 'apps.stores.services.prazo_de_entrega.texto'
 
 
 @pytest.fixture
@@ -154,14 +155,22 @@ class TestCardapioAoVivo:
 
 @pytest.mark.django_db
 class TestCotarEntrega:
-    def test_endereco_atendido_devolve_taxa_e_tempo(self, loja, api):
-        with patch(COTAR, return_value=COTACAO_OK):
+    def test_endereco_atendido_devolve_taxa_e_o_prazo_da_loja(self, loja, api):
+        with patch(COTAR, return_value=COTACAO_OK), patch(PRAZO, return_value='45–60 min'):
             dados = api.post(_url(loja, 'entrega'), {'endereco': '307 Norte alameda 5 lote 10'}, format='json').json()
 
         assert dados['disponivel'] is True
         assert dados['taxa'] == 8.0
-        assert dados['minutos'] == 25
         assert 'Alameda 5' in dados['endereco_entendido']
+        # O trajeto (25 min de moto) não é o prazo: o Dex diria "chega em 25
+        # minutos" sem contar o preparo. Vale o prazo da loja.
+        assert dados['prazo'] == '45–60 min depois do pagamento'
+        assert 'minutos' not in dados
+
+    def test_sem_prazo_cadastrado_nao_inventa_tempo(self, loja, api):
+        with patch(COTAR, return_value=COTACAO_OK), patch(PRAZO, return_value=''):
+            dados = api.post(_url(loja, 'entrega'), {'endereco': '307 Norte alameda 5'}, format='json').json()
+        assert 'prazo' not in dados and 'minutos' not in dados
 
     def test_regra_interna_do_frete_nao_vaza(self, loja, api):
         with patch(COTAR, return_value=COTACAO_OK):

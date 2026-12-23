@@ -140,8 +140,12 @@ def cotar_entrega(loja, endereco: str) -> dict:
         'taxa': _dinheiro(cotacao['fee']),
         'endereco_entendido': cotacao.get('raw_address') or endereco,
     }
-    if cotacao.get('duration_minutes') is not None:
-        resposta['minutos'] = cotacao['duration_minutes']
+    # O prazo é o da LOJA (preparo + trajeto). O `duration_minutes` da cotação
+    # é só a moto: com ele o Dex prometia "chega em 10 minutos".
+    from apps.stores.services.prazo_de_entrega import texto as prazo_de_entrega
+    faixa = prazo_de_entrega(loja)
+    if faixa:
+        resposta['prazo'] = f'{faixa} depois do pagamento'
     return resposta
 
 
