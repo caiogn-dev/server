@@ -115,14 +115,14 @@ class JeitoDeFalarTest(SimpleTestCase):
         # A IA recebe o texto já limpo: sem o preço antigo para ler por engano.
         self.assertNotIn('44', corpo['messages'][1]['content'])
         # Sem pergunta inventada e sem bordão repetido (medido no ar, 23/12).
-        self.assertIn('Não acrescente pergunta', regras)
-        self.assertIn('evite "Opa"', regras)
+        self.assertIn('nem pergunta que não estava lá', regras)
+        self.assertIn('Opa', regras)
         self.assertEqual(corpo['chat_template_kwargs'], {'enable_thinking': False})
         self.assertTrue(post.call_args.kwargs['timeout'])
 
     def test_fala_da_ia_passa_pelas_regras_e_perde_as_aspas(self):
         with _ia('"Opa! Fica R$ 30,75, beleza? 😄"'):
-            self.assertEqual(voz_do_dex.jeito_de_falar('O total fica R$ 30,75.'), 'Opa! Fica 30 e 75, beleza?')
+            self.assertEqual(voz_do_dex.jeito_de_falar('O total fica R$ 30,75.'), 'Fica 30 e 75, beleza?')
 
     def test_numero_inventado_ou_sumido_fica_com_as_regras(self):
         original = 'Seu pedido #1234 sai em 40 min.'
@@ -209,3 +209,154 @@ class RespostaUsaOJeitoDeFalarTest(SimpleTestCase):
             self.assertTrue(voz_do_dex.responder_em_voz_no_instagram(direct, 'c1', mock.Mock(), 'Oi.'))
         jeito.assert_called_once_with('Oi.')
         self.assertEqual(fala.call_args.args[0], 'Opa!')
+
+
+@override_settings(NVIDIA_API_KEY='nvapi-teste')
+class ViciosDaIANoTesteDaWannyTest(SimpleTestCase):
+    """23/12, primeiros áudios da fala nova pra Wanny: a IA abriu com "Tá,
+    então," e pôs no fim "Quer que eu coloque alguma no seu pedido?" — pergunta
+    que a resposta escrita não fazia. E "350ml" saiu lido como está escrito."""
+
+    BEBIDAS = ('Temos Coca-Cola 350ml e Schweppes 350ml, todas a R$ 10,00 '
+               '(menos o Guaraná, que sai R$ 9,00).')
+
+    def test_mililitro_e_litro_por_extenso(self):
+        self.assertEqual(falado('Coca 350ml'), 'Coca 350 mililitros')
+        self.assertEqual(falado('Suco 500 ml'), 'Suco 500 mililitros')
+        self.assertEqual(falado('Guaraná 2L'), 'Guaraná 2 litros')
+        self.assertEqual(falado('Água 1 litro'), 'Água 1 litro')
+
+    def test_pergunta_inventada_no_fim_sai_e_o_resto_fica(self):
+        ia = ('Tá, então, a gente tem Coca-Cola 350ml e Schweppes 350ml, todas a 10 reais, '
+              'menos o Guaraná, que sai 9 reais. Quer que eu coloque alguma no seu pedido?')
+        with _ia(ia):
+            fala = voz_do_dex.jeito_de_falar(self.BEBIDAS)
+        self.assertNotIn('?', fala)
+        self.assertIn('a gente tem Coca-Cola 350 mililitros', fala)
+        self.assertTrue(fala.endswith('sai 9 reais.'), fala)
+
+    def test_nao_abre_com_ta(self):
+        with _ia('Tá, então, a gente tem Coca-Cola 350ml e Schweppes 350ml, todas a 10 reais, '
+                 'menos o Guaraná, que sai 9 reais.'):
+            fala = voz_do_dex.jeito_de_falar(self.BEBIDAS)
+        self.assertTrue(fala.startswith('Então, a gente tem'), fala)
+
+    def test_tá_no_fim_nao_conta_como_pergunta_inventada(self):
+        with _ia('Oba, pagamento recebido! Seu pedido já foi pra cozinha, tá?'):
+            fala = voz_do_dex.jeito_de_falar('Recebemos seu pagamento! Seu pedido já foi para a cozinha.')
+        self.assertEqual(fala, 'Oba, pagamento recebido! Seu pedido já foi pra cozinha, tá?')
+
+    def test_pergunta_que_ja_existia_continua(self):
+        with _ia('Ah, hoje a promoção é a Almôndega Premium, tá saindo por 30 e 75! Quer que eu coloque no seu pedido?'):
+            fala = voz_do_dex.jeito_de_falar(
+                'Hoje tem Almôndega Premium em promoção: R$ 30,75 (de R$ 44,99). Quer incluir no seu pedido?')
+        self.assertTrue(fala.endswith('Quer que eu coloque no seu pedido?'), fala)
+
+    def test_pergunta_inventada_no_meio_fica_com_as_regras(self):
+        with _ia('Quer saber? A gente tem Coca-Cola 350ml e Schweppes 350ml, todas a 10 reais, '
+                 'menos o Guaraná, que sai 9 reais.'):
+            fala = voz_do_dex.jeito_de_falar(self.BEBIDAS)
+        self.assertEqual(fala, falado(self.BEBIDAS))
+
+    def test_regras_pedem_o_mesmo_cumprimento(self):
+        self.assertIn('Bom dia', voz_do_dex.REGRAS_DE_FALA)
+        self.assertNotIn('completinho?', voz_do_dex.REGRAS_DE_FALA)
+
+
+@override_settings(NVIDIA_API_KEY='nvapi-teste')
+class AudioCurtoTest(SimpleTestCase):
+    """23/12, dono, ouvindo os áudios de teste: "muito texto… não precisa falar
+    Coca-Cola Zero 350ml… é só falar temos refrigerante lata, coca, coca zero" e
+    "FICA LONGO DEMAIS, FALANDO OS PREÇOS DE TODAS AS SALADAS".
+
+    Lista pode perder os preços (nunca ganhar número). Total, número do pedido e
+    prazo não somem. E fala longa demais não vira áudio: vai escrita."""
+
+    SALADAS = ('Temos a Queridinha por R$ 24,99, a Especial Filé de Frango por R$ 39,99, '
+               'a Almôndega Premium por R$ 44,99 e a Tilápia Suprema por R$ 46,99. Qual você prefere?')
+
+    def test_lista_de_saladas_pode_sair_sem_os_precos(self):
+        with _ia('Tem Queridinha, Frango, Almôndega e Tilápia, a partir de 24 e 99. Qual vai ser?'):
+            fala = voz_do_dex.jeito_de_falar(self.SALADAS)
+        self.assertEqual(fala, 'Tem Queridinha, Frango, Almôndega e Tilápia, a partir de 24 e 99. Qual vai ser?')
+
+    def test_lista_nunca_ganha_numero(self):
+        with _ia('Tem Queridinha e Frango, a partir de 19 e 99. Qual vai ser?'):
+            fala = voz_do_dex.jeito_de_falar(self.SALADAS)
+        self.assertEqual(fala, voz_do_dex.texto_falado(self.SALADAS))
+
+    def test_total_e_numero_do_pedido_nao_somem(self):
+        escrito = ('Pedido #4521: Queridinha R$ 24,99, Coca R$ 10,00, entrega R$ 8,00. '
+                   'Total: R$ 42,99. Previsão 40 min.')
+        with _ia('Pedido confirmado! Chega em uns 40 minutos.'):
+            self.assertEqual(voz_do_dex.jeito_de_falar(escrito), voz_do_dex.texto_falado(escrito))
+        with _ia('Pedido 4521 confirmado! Deu 42 e 99, chega em uns 40 minutos.'):
+            self.assertEqual(voz_do_dex.jeito_de_falar(escrito),
+                             'Pedido 4521 confirmado! Deu 42 e 99, chega em uns 40 minutos.')
+
+    def test_preco_de_um_item_so_continua_obrigatorio(self):
+        escrito = 'Hoje tem Almôndega Premium em promoção: R$ 30,75. Quer incluir no seu pedido?'
+        with _ia('Hoje a promoção é a Almôndega Premium! Quer que eu coloque pra você?'):
+            self.assertEqual(voz_do_dex.jeito_de_falar(escrito), voz_do_dex.texto_falado(escrito))
+
+    def test_regras_mandam_resumir_lista_sem_preco_de_cada(self):
+        regras = voz_do_dex.REGRAS_DE_FALA
+        self.assertIn('a partir de', regras)
+        self.assertNotIn('Caesar, 32 e 90', regras)
+
+    def test_fala_longa_demais_vai_escrita(self):
+        from apps.whatsapp.models import Message
+        entrada = mock.Mock(message_type='audio')
+        filtro = mock.Mock()
+        filtro.select_related.return_value.first.return_value = entrada
+        longa = 'Tem ' + ', '.join(f'salada {n}' for n in range(30)) + '.'
+        with mock.patch.object(Message.objects, 'filter', return_value=filtro), \
+                mock.patch.object(voz_do_dex, '_loja_da_conta', return_value=mock.Mock()), \
+                mock.patch.object(voz_do_dex, 'loja_fala', return_value=True), \
+                mock.patch.object(voz_do_dex, 'jeito_de_falar', return_value=longa), \
+                mock.patch.object(voz_do_dex, 'falar') as fala:
+            saiu = voz_do_dex.responder_em_voz('acc', '5563', 'texto curto', 'wamid.X', {})
+        self.assertFalse(saiu)
+        fala.assert_not_called()
+
+    def test_fala_longa_no_instagram_tambem_vai_escrita(self):
+        longa = 'Tem ' + ', '.join(f'salada {n}' for n in range(30)) + '.'
+        with mock.patch.object(voz_do_dex, 'loja_do_instagram', return_value=mock.Mock()), \
+                mock.patch.object(voz_do_dex, 'loja_fala', return_value=True), \
+                mock.patch.object(voz_do_dex, 'jeito_de_falar', return_value=longa), \
+                mock.patch.object(voz_do_dex, 'falar') as fala:
+            self.assertFalse(voz_do_dex.responder_em_voz_no_instagram(mock.Mock(), 'c1', mock.Mock(), 'texto curto'))
+        fala.assert_not_called()
+
+    def test_voz_um_pouco_mais_rapida(self):
+        self.assertEqual(voz_do_dex._ajuste_da_voz('eleven_flash_v2_5')['speed'], 1.08)
+        self.assertEqual(voz_do_dex._ajuste_da_voz('eleven_v3_conversational'),
+                         {'stability': 0.5, 'similarity_boost': 0.8, 'use_speaker_boost': True, 'speed': 1.08})
+
+
+class ListaFaladaCurtaTest(SimpleTestCase):
+    """A IA não obedece "lista grande, fale uns 3": cita as 7 saladas (23/12)."""
+
+    def test_lista_longa_vira_tres_e_mais_no_cardapio(self):
+        fala = ('Tem Queridinha, Basic Lombo, Especial Frango, Almôndega Premium, Tilápia Suprema, '
+                'Magnífico Camarão e Salmão Sublime, a partir de 24 e 99.')
+        self.assertEqual(
+            voz_do_dex._lista_curta(fala),
+            'Tem Queridinha, Basic Lombo, Especial Frango e mais umas no cardápio, a partir de 24 e 99.',
+        )
+
+    def test_quatro_itens_ficam(self):
+        fala = 'Tem refri lata, Coca, Coca Zero, Schweppes e Guaraná Zero. Tudo 10 reais, só o Guaraná que é 9.'
+        self.assertEqual(voz_do_dex._lista_curta(fala), fala)
+
+    def test_frase_normal_com_virgulas_fica(self):
+        fala = 'Pedido 4521 confirmado! Queridinha, Coca e entrega, total 42 e 99. Chega em 40 a 50 minutos.'
+        self.assertEqual(voz_do_dex._lista_curta(fala), fala)
+
+    @override_settings(NVIDIA_API_KEY='nvapi-teste')
+    def test_jeito_de_falar_corta_a_lista(self):
+        escrito = ('Nossas saladas: Queridinha R$ 24,99, Basic Lombo R$ 40,99, Especial Filé de Frango R$ 39,99, '
+                   'Almôndega Premium R$ 44,99, Tilápia Suprema R$ 46,99 e Salmão Sublime R$ 54,99.')
+        with _ia('Tem Queridinha, Basic Lombo, Especial Frango, Almôndega, Tilápia e Salmão, a partir de 24 e 99.'):
+            fala = voz_do_dex.jeito_de_falar(escrito)
+        self.assertEqual(fala, 'Tem Queridinha, Basic Lombo, Especial Frango e mais umas no cardápio, a partir de 24 e 99.')

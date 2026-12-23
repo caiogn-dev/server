@@ -32,6 +32,9 @@ API = 'https://api.elevenlabs.io/v1'
 LIMITE_S = 20
 # ~40 s de fala. Mais que isso o cliente não ouve até o fim — vai escrito.
 MAX_CARACTERES = 600
+#: Fala maior que isso (~12 s) vai ESCRITA: áudio comprido e lido é o que o dono
+#: chamou de robotizado (23/12). Acontece quando a IA falha e sobram as regras.
+MAX_FALA = 180
 
 
 # ── Decidir ──────────────────────────────────────────────────────────────
@@ -129,6 +132,8 @@ _TROCAS = [
     (re.compile(r'(\d+)\s?km\b', re.I), lambda m: _plural(m.group(1), 'quilômetro', 'quilômetros')),
     (re.compile(r'(\d+)\s?kg\b', re.I), lambda m: _plural(m.group(1), 'quilo', 'quilos')),
     (re.compile(r'(\d+)\s?g\b'), lambda m: _plural(m.group(1), 'grama', 'gramas')),
+    (re.compile(r'(\d+)\s?ml\b', re.I), lambda m: _plural(m.group(1), 'mililitro', 'mililitros')),
+    (re.compile(r'(\d+)(?:L|\s?litros?)\b'), lambda m: _plural(m.group(1), 'litro', 'litros')),
     (re.compile(r'\bc/\s*'), 'com '),
     (re.compile(r'\bs/\s*'), 'sem '),
     (re.compile(r'\bp/\s*'), 'pra '),
@@ -193,51 +198,138 @@ URL_DA_IA = 'https://integrate.api.nvidia.com/v1/chat/completions'
 MODELO_DA_FALA = 'nvidia/nemotron-3.5-super-vl-120b-a12b'   # o mesmo dos atendentes
 LIMITE_DA_FALA_S = 8
 
-REGRAS_DE_FALA = """Você é o Dex, atendente de uma loja de comida com delivery em Palmas (TO).
-Reescreva a resposta do atendimento abaixo para ela virar uma MENSAGEM DE VOZ no WhatsApp,
-do jeito que uma pessoa simpática fala num áudio. Vale para qualquer assunto: pedido,
-prazo de entrega, endereço, horário, pagamento, cardápio, promoção, dúvida, agradecimento.
+REGRAS_DE_FALA = """Você é o Dex, atendente de uma loja de comida com delivery em Palmas (TO), mandando um
+ÁUDIO no WhatsApp. Transforme a resposta escrita abaixo no que você FALARIA nesse áudio.
+Não leia o texto: conte o essencial, curto, com simpatia e energia, como uma pessoa
+carismática fala com o cliente. Vale pra qualquer assunto: pedido, entrega, endereço,
+horário, pagamento, cardápio, promoção, dúvida, agradecimento.
 
 Regras:
-1. Fale como gente fala no áudio do WhatsApp: informal, caloroso e direto. Use "tá", "pra",
-   "a gente", "rapidinho", "beleza" quando couber, sem gíria forçada.
-2. Frases curtas, uma ideia por frase. Na maioria das vezes comece direto, sem interjeição.
-   De vez em quando vale abrir com "Oi!", "Ah,", "Então," ou "Olha," — varie, nunca repita
-   o mesmo começo toda hora, e evite "Opa".
-3. Mantenha TODOS os números exatamente como estão, em algarismos (preço, prazo, horário,
-   número do pedido, quantidade). Dinheiro já vem como se fala ("30 e 75", "8 reais"):
-   não troque por "reais e centavos" nem escreva R$. Nunca invente número.
-4. Não invente nem tire informação: produtos, valores, prazos, endereço e a pergunta feita
-   ao cliente continuam lá. Não acrescente pergunta, oferta ou promessa que não estava no
-   original. Pode tirar só formalidade e repetição.
-   "Tá bom?" e "beleza?" só de vez em quando, e nunca depois de notícia ruim.
-5. Nada de lista, tópicos, parênteses, asteriscos, emoji ou link. Lista vira frase corrida.
-6. Pergunta ao cliente vai no fim, simples ("Quer que eu coloque no pedido?").
-7. Tamanho parecido com o original. Responda só com a fala, sem aspas e sem explicar.
+1. CURTO: áudio de no máximo uns 10 segundos (umas 25 palavras), bem menos que o escrito.
+   Corte enrolação, formalidade, repetição e explicação que o cliente não pediu.
+2. Lista de produtos vira resumo falado: agrupe pelo tipo e use o nome curto que a gente
+   fala no balcão. Tire tamanho, volume, peso, embalagem e marca completa
+   ("Coca-Cola Zero 350ml" vira "Coca Zero"; "Guaraná Antarctica Zero lata" vira "Guaraná Zero").
+   Preço igual pra vários itens vira um preço só. Se cada item tem o seu preço, NÃO fale
+   o preço de cada um: no máximo diga "a partir de" o menor. Lista grande (mais de 4
+   itens): fale uns 3 e diga que tem mais no cardápio.
+3. Números que importam ficam iguais, em algarismos: total, taxa de entrega, prazo,
+   horário, número do pedido, quantidade, e o preço quando é de um item só. Dinheiro já vem como se fala ("30 e 75", "8 reais"):
+   não troque. Nunca invente número.
+4. Não invente nada: nem produto, nem promessa, nem oferta, nem pergunta que não estava lá.
+   Se o escrito faz uma pergunta ao cliente, ela fica, curtinha, no fim.
+5. Fale como gente: "a gente", "tá", "pra", "rapidinho", "beleza" quando couber. Comece
+   direto, ou com "Oi!" ou "Ah," de vez em quando. Nada de "Tá,", "Então,", "Opa", "Bom,"
+   nem duas muletas juntas. Se o escrito cumprimenta ("Bom dia", "Boa tarde", "Boa noite"),
+   mantenha o mesmo cumprimento.
+6. Nada de lista, tópicos, parênteses, dois-pontos, asteriscos, emoji ou link.
+7. Responda só com a fala, sem aspas e sem explicar.
 
 Exemplos:
+Escrito: Temos Coca-Cola 350 mililitros, Coca-Cola Zero 350 mililitros, Schweppes 350 mililitros e Guaraná Antarctica Zero lata 350 mililitros, todas a 10 reais, menos o Guaraná, que sai 9 reais.
+Falado: Tem refri lata, Coca, Coca Zero, Schweppes e Guaraná Zero. Tudo 10 reais, só o Guaraná que é 9.
+
+Escrito: Temos a Caesar por 32 e 90, a Caprese por 35 reais e a Tropical por 29 e 90. Qual você prefere?
+Falado: Tem Caesar, Caprese e Tropical, a partir de 29 e 90. Qual vai ser?
+
+Escrito: Nossas saladas, Caesar 32 e 90, Caprese 35 reais, Tropical 29 e 90, Grega 38 reais, Oriental 41 e 90 e Mediterrânea 44 e 90.
+Falado: Tem várias! Caesar, Caprese, Tropical e mais umas no cardápio, a partir de 29 e 90.
+
+Escrito: O código pix é gerado quando você fecha o pedido aqui no WhatsApp. Se você já tem um pedido pendente, posso consultar o status do pagamento e te passar o código. Quer que eu verifique?
+Falado: O pix sai quando você fecha o pedido aqui. Se já tem pedido aberto, eu vejo pra você. Quer que eu olhe?
+
+Escrito: Bom dia! Hoje tem Almôndega Premium em promoção, 30 e 75. Quer colocar no seu pedido?
+Falado: Bom dia! Hoje a promoção é a Almôndega Premium, tá saindo por 30 e 75! Quer que eu coloque pra você?
+
 Escrito: Seu pedido número 1234 foi confirmado! Previsão de entrega, 40 a 50 minutos.
-Falado: Seu pedido 1234 tá confirmado! Deve chegar aí em uns 40 a 50 minutos.
+Falado: Pedido 1234 confirmado! Chega aí em uns 40 a 50 minutos.
 
 Escrito: Pra calcular a taxa de entrega, por favor, envie sua localização ou o endereço completo.
-Falado: Pra eu calcular a entrega, me manda sua localização ou o endereço completinho?
-
-Escrito: Hoje tem Almôndega Premium em promoção, 30 e 75. Quer colocar no seu pedido?
-Falado: Ah, hoje a nossa promoção é a Almôndega Premium, tá saindo por 30 e 75! Quer que eu coloque no seu pedido?
-
-Escrito: Funcionamos de segunda a sábado, das 10 horas às 15 horas.
-Falado: A gente abre de segunda a sábado, das 10 horas às 15 horas.
+Falado: Me manda sua localização ou o endereço que eu já calculo a entrega.
 
 Escrito: A taxa de entrega pro seu endereço fica 8 reais e o total fica 47 e 90.
-Falado: Então, a entrega pro seu endereço fica 8 reais, e o total dá 47 e 90.
+Falado: A entrega fica 8 reais, e o total dá 47 e 90.
 
-Escrito: Recebemos seu pagamento! Seu pedido já foi pra cozinha.
-Falado: Oba, pagamento recebido! Seu pedido já foi pra cozinha, tá?
+Escrito: Oi! Que bom que entrou em contato. O que você quer saber, tem algum prato em mente, ou prefere dar uma olhada no cardápio?
+Falado: Oi! Já sabe o que vai querer, ou quer dar uma olhada no cardápio?
 
 Escrito: Obrigado pela preferência! Qualquer dúvida, estamos à disposição.
-Falado: Brigadão pela preferência! Precisando, é só chamar aqui, tá bom?"""
+Falado: Brigadão! Precisando, é só chamar, tá?"""
 
 _NUMERO = re.compile(r'\d+')
+_TAMANHO = re.compile(r'(\d+)\s+(?:mililitros?|litros?|gramas?|quilos?)\b')
+_DINHEIRO_FALADO = re.compile(r'\b\d+ e \d+\b|\b\d+ (?:reais|real|centavos)\b')
+#: Numa lista de preços, estes não podem sumir da fala.
+_OBRIGATORIOS_NA_LISTA = (
+    re.compile(r'número (\d+)'),
+    re.compile(r'total\D{0,15}?(\d+)(?: e (\d+))?', re.I),
+    re.compile(r'(\d+)(?: a (\d+))? minutos?'),
+    re.compile(r'(\d+)(?: e (\d+))? horas?'),
+)
+
+
+def _numeros_obrigatorios(base: str) -> set:
+    """Números que a fala tem que manter.
+
+    Dono, 23/12: "FICA LONGO DEMAIS, FALANDO OS PREÇOS DE TODAS AS SALADAS". Com
+    3 preços ou mais é lista: os preços podem sumir ("a partir de 24 e 99"); total,
+    número do pedido, prazo e horário, não. Tamanho ("350ml") sempre pode sumir.
+    """
+    numeros = set(_NUMERO.findall(base)) - set(_TAMANHO.findall(base))
+    if len(_DINHEIRO_FALADO.findall(base)) < 3:
+        return numeros
+    obrigatorios = set()
+    for regra in _OBRIGATORIOS_NA_LISTA:
+        for m in regra.finditer(base):
+            obrigatorios.update(g for g in m.groups() if g)
+    return obrigatorios
+# "tá?", "beleza?" no fim de frase é jeito de falar, não pergunta ao cliente.
+_ROSCA = re.compile(r'\b(?:tá bom|tá|beleza|viu|ok|certo|né)\?', re.I)
+_ULTIMA_PERGUNTA = re.compile(r'(?:(?<=[.!?])|^)\s*[^.!?]+\?\s*$')
+_MULETA_NO_INICIO = re.compile(r'^(?:(?:Tá|Ta|Opa|Bom|Certo|Beleza)\s*[,.!…]+\s*)+')
+
+
+def _perguntas(texto: str) -> int:
+    return _ROSCA.sub('.', texto).count('?')
+
+
+def _sem_muleta_no_inicio(fala: str) -> str:
+    """"Tá, então, a gente tem…" (teste da Wanny, 23/12) → "Então, a gente tem…"."""
+    resto = _MULETA_NO_INICIO.sub('', fala, count=1)
+    if not resto or resto == fala:
+        return fala
+    return resto[0].upper() + resto[1:]
+
+
+_ITEM_FALADO = r'(?:(?! e )[^,.!?]){2,40}?'
+# 6 pedaços ou mais: a abertura ("Tem refri lata") costuma vir colada no 1º.
+_LISTA_LONGA = re.compile(
+    rf'(?P<tres>{_ITEM_FALADO}, {_ITEM_FALADO}, {_ITEM_FALADO})(?:, {_ITEM_FALADO}){{2,}} e {_ITEM_FALADO}(?=[,.!?]|$)'
+)
+
+
+def _lista_curta(fala: str) -> str:
+    """Lista falada longa (6 pedaços ou mais) vira 3 + "e mais umas no cardápio".
+
+    Dono, 23/12: "FICA LONGO DEMAIS". A IA não obedece "fale uns 3" e cita as 7
+    saladas; com 4 ou menos ("Coca, Coca Zero, Schweppes e Guaraná Zero") fica.
+    """
+    return _LISTA_LONGA.sub(lambda m: f"{m.group('tres')} e mais umas no cardápio", fala)
+
+
+def _sem_pergunta_inventada(base: str, fala: str) -> str:
+    """Pergunta que a IA pôs no FIM e o original não fazia sai; o resto fica.
+
+    Teste da Wanny, 23/12: a lista de bebidas virou áudio terminando em "Quer que
+    eu coloque alguma no seu pedido?" — oferta que a resposta escrita não fez.
+    Pergunta inventada no meio não dá para cortar: `_fala_nao_confere` recusa.
+    """
+    while _perguntas(fala) > _perguntas(base):
+        m = _ULTIMA_PERGUNTA.search(fala)
+        if not m or not _perguntas(m.group(0)):
+            break
+        fala = fala[:m.start()].rstrip()
+    return fala
 
 
 def _fala_nao_confere(base: str, fala: str) -> str:
@@ -246,10 +338,15 @@ def _fala_nao_confere(base: str, fala: str) -> str:
         return 'vazia'
     if _LINK.search(fala):
         return 'link'
-    if len(fala) > max(len(base) * 1.6, len(base) + 120):
+    if len(fala) > max(len(base) * 1.15, len(base) + 30):
         return 'longa'
-    if set(_NUMERO.findall(fala)) != set(_NUMERO.findall(base)):
-        return 'números'
+    na_fala = set(_NUMERO.findall(fala))
+    if not na_fala <= set(_NUMERO.findall(base)):
+        return 'número inventado'
+    if not _numeros_obrigatorios(base) <= na_fala:
+        return 'número sumido'
+    if _perguntas(fala) > _perguntas(base):
+        return 'pergunta'
     return ''
 
 
@@ -284,6 +381,7 @@ def jeito_de_falar(texto: str) -> str:
         return base
 
     fala = texto_falado(bruto.strip('"“”\'').strip())
+    fala = _lista_curta(_sem_pergunta_inventada(base, _sem_muleta_no_inicio(fala)))
     motivo = _fala_nao_confere(base, fala)
     if motivo:
         logger.info('[voz_do_dex] fala da IA recusada (%s); vai pelas regras', motivo)
@@ -297,8 +395,9 @@ def _ajuste_da_voz(modelo: str) -> dict:
     """Menos engessada que o padrão (estabilidade 0,5, estilo 0)."""
     if modelo.startswith('eleven_v3'):
         # O v3 só aceita estabilidade 0 / 0,5 / 1 (criativa / natural / firme).
-        return {'stability': 0.5, 'similarity_boost': 0.8, 'use_speaker_boost': True}
-    return {'stability': 0.4, 'similarity_boost': 0.8, 'style': 0.25, 'use_speaker_boost': True}
+        return {'stability': 0.5, 'similarity_boost': 0.8, 'use_speaker_boost': True, 'speed': 1.08}
+    # speed 1,08: o dono achou a fala "travada" (23/12).
+    return {'stability': 0.4, 'similarity_boost': 0.8, 'style': 0.25, 'use_speaker_boost': True, 'speed': 1.08}
 
 
 def falar(texto: str, voz: str = '', formato: str = 'ogg', modelo: str = '') -> bytes:
@@ -428,6 +527,8 @@ def responder_em_voz(account_id: str, to: str, texto: str, reply_to: str, metada
             return False
 
         fala = jeito_de_falar(texto)
+        if len(fala) > MAX_FALA:
+            return False
         audio = falar(fala, voz_da_loja(loja), modelo=modelo_da_loja(loja))
         if not audio:
             return False
@@ -492,7 +593,10 @@ def responder_em_voz_no_instagram(direct_service, conversation_id: str, conta, t
         if not loja_fala(loja):
             return False
         # O Direct aceita WAV como anexo de áudio; OGG não.
-        audio = falar(jeito_de_falar(texto), voz_da_loja(loja), formato='wav', modelo=modelo_da_loja(loja))
+        fala = jeito_de_falar(texto)
+        if len(fala) > MAX_FALA:
+            return False
+        audio = falar(fala, voz_da_loja(loja), formato='wav', modelo=modelo_da_loja(loja))
         if not audio:
             return False
         direct_service.send_voice_message(conversation_id, _publicar(audio, 'instagram', 'wav'))
