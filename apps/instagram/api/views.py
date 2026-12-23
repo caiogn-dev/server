@@ -307,7 +307,10 @@ class InstagramMediaViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         # Nenhuma flag de conta abre cross-tenant.
-        return self.queryset.filter(account__user=self.request.user)
+        # O serializer embute `items` e `product_tags`: sem prefetch, 2 queries por mídia.
+        return self.queryset.filter(account__user=self.request.user).prefetch_related(
+            'items', 'product_tags',
+        )
 
     def _resolve_own_account(self, account_id):
         """Devolve a InstagramAccount se pertencer ao usuário; levanta 403 caso contrário."""
@@ -483,7 +486,8 @@ class InstagramLiveViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         # Nenhuma flag de conta abre cross-tenant.
-        return self.queryset.filter(account__user=self.request.user)
+        # `comments` é embutido pelo serializer: sem prefetch, 1 query por live.
+        return self.queryset.filter(account__user=self.request.user).prefetch_related('comments')
 
     @action(detail=True, methods=["post"])
     def start(self, request, pk=None):
