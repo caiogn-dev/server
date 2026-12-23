@@ -1965,6 +1965,33 @@ class WebhookService:
                 )
             return
 
+        if unified_response.interactive_type == 'cta_url':
+            corpo = interactive_data.get('body') or unified_response.content
+            try:
+                svc.send_cta_url(
+                    account_id=account_id,
+                    to=message.from_number,
+                    body_text=corpo,
+                    url=interactive_data.get('url'),
+                    display_text=interactive_data.get('display_text') or 'Ver cardápio',
+                    header_image_url=interactive_data.get('header_image_url'),
+                    footer=footer,
+                    reply_to=str(message.whatsapp_message_id),
+                )
+            except Exception as exc:
+                # Foto fora do ar ou botão recusado: vai o texto com o link.
+                logger.warning(
+                    '[pipeline] CTA URL send failed, falling back to text with link: %s',
+                    exc, extra={'message_id': str(message.id)},
+                )
+                svc.send_text_message(
+                    account_id=account_id,
+                    to=message.from_number,
+                    text=unified_response.content or f"{corpo}\n{interactive_data.get('url')}",
+                    reply_to=str(message.whatsapp_message_id),
+                )
+            return
+
         if unified_response.interactive_type == 'catalog_message':
             capa = interactive_data.get('thumbnail_product_retailer_id')
 

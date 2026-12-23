@@ -178,6 +178,8 @@ def _acao_do_whatsapp(tipo, dados):
     """O que o cliente veria de botão de catálogo/lista/localização — a tela mostra, sem tocar."""
     if tipo == 'list':
         return (dados or {}).get('button') or 'Ver opções'
+    if tipo == 'cta_url':
+        return (dados or {}).get('display_text') or 'Ver cardápio'
     return _ACOES_DO_WHATSAPP.get(tipo)
 
 

@@ -375,6 +375,57 @@ class MessageService:
 
         return message
 
+    def send_cta_url(
+        self,
+        account_id: str,
+        to: str,
+        body_text: str,
+        url: str,
+        display_text: str = 'Ver cardápio',
+        header_image_url: Optional[str] = None,
+        footer: Optional[str] = None,
+        reply_to: Optional[str] = None,
+        metadata: Optional[Dict] = None
+    ) -> Message:
+        """Botão que abre um link (cardápio no site, com foto nossa no cabeçalho)."""
+        account = self._get_account(account_id)
+        api_service = WhatsAppAPIService(account)
+
+        message = self._create_outbound_message(
+            account=account,
+            to=to,
+            message_type=Message.MessageType.INTERACTIVE,
+            content={
+                'type': 'cta_url',
+                'body_text': body_text,
+                'url': url,
+                'display_text': display_text,
+                'header_image_url': header_image_url,
+                'footer': footer,
+            },
+            text_body=body_text,
+            context_message_id=reply_to or '',
+            metadata=metadata or {}
+        )
+
+        try:
+            response = api_service.send_cta_url(
+                to=to,
+                body_text=body_text,
+                url=url,
+                display_text=display_text,
+                header_image_url=header_image_url,
+                footer=footer,
+                reply_to=reply_to,
+            )
+            self._update_message_sent(message, response)
+            logger.info(f"CTA URL message sent: {message.id}")
+        except Exception as e:
+            self._update_message_failed(message, str(e))
+            raise
+
+        return message
+
     def send_image(
         self,
         account_id: str,

@@ -407,6 +407,45 @@ class WhatsAppAPIService:
             data=payload
         )
 
+    def send_cta_url(
+        self,
+        to: str,
+        body_text: str,
+        url: str,
+        display_text: str = 'Ver cardápio',
+        header_image_url: Optional[str] = None,
+        footer: Optional[str] = None,
+        reply_to: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Mensagem com botão que abre um link (interactive cta_url).
+
+        Dono, 23/12: o cardápio vai com foto NOSSA no cabeçalho (JPEG/PNG; WebP o
+        WhatsApp recusa) e botão em português — o catalog_message tem "View
+        catalog" fixo e capa estourada.
+        """
+        interactive = {
+            'type': 'cta_url',
+            'body': {'text': body_text[:1024]},
+            'action': {
+                'name': 'cta_url',
+                'parameters': {'display_text': display_text[:20], 'url': url},
+            },
+        }
+        if header_image_url:
+            interactive['header'] = {'type': 'image', 'image': {'link': header_image_url}}
+        if footer:
+            interactive['footer'] = {'text': footer[:60]}
+        payload = {
+            'messaging_product': 'whatsapp',
+            'recipient_type': 'individual',
+            'to': to,
+            'type': 'interactive',
+            'interactive': interactive,
+        }
+        if reply_to:
+            payload['context'] = {'message_id': reply_to}
+        return self._make_request('POST', f'{self.phone_number_id}/messages', data=payload)
+
     def send_image(
         self,
         to: str,

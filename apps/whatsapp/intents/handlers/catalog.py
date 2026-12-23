@@ -20,9 +20,26 @@ def capa_do_catalogo(loja) -> Optional[str]:
     Fica em `Store.metadata['atendimento']['capa_do_catalogo']` (o "Content ID"
     do item no catálogo do WhatsApp).
     """
-    atendimento = ((getattr(loja, 'metadata', None) or {}).get('atendimento') or {})
-    sku = str(atendimento.get('capa_do_catalogo') or '').strip()
+    sku = str(_atendimento_da_loja(loja).get('capa_do_catalogo') or '').strip()
     return sku or None
+
+
+def cardapio_no_site(loja) -> bool:
+    """Cardápio vai como foto + botão "Ver cardápio" para o site (dono, 23/12).
+
+    `Store.metadata['atendimento']['cardapio'] = 'site'`. Sem isso, segue o
+    catálogo do WhatsApp ("View catalog" fixo em inglês, capa da miniatura).
+    """
+    return _atendimento_da_loja(loja).get('cardapio') == 'site'
+
+
+def foto_do_cardapio(loja) -> Optional[str]:
+    """URL de JPEG/PNG no cabeçalho do cardápio (WebP o WhatsApp recusa)."""
+    return str(_atendimento_da_loja(loja).get('foto_do_cardapio') or '').strip() or None
+
+
+def _atendimento_da_loja(loja) -> dict:
+    return ((getattr(loja, 'metadata', None) or {}).get('atendimento') or {})
 
 
 def _is_drink_category(cat_name: str) -> bool:
@@ -309,9 +326,23 @@ class MenuRequestHandler(IntentHandler):
         # Dono, 14/12: catálogo aqui E o site — quem ainda está escolhendo vai
         # pelo site; quem está decidido pede aqui. Quem já está montando o
         # pedido aqui ("adicionar mais") recebe só o catálogo.
+        montando_aqui = (intent_data or {}).get('reply_id') == 'add_more_items'
+        if cardapio_no_site(self.store) and not montando_aqui:
+            # Quem está montando o pedido aqui segue no catálogo (o carrinho é
+            # do WhatsApp); o resto vai pro site, com foto e botão em português.
+            return HandlerResult.cardapio_no_site(
+                body=(
+                    "Aqui está nosso cardápio 😋\n"
+                    "Toque no botão pra escolher e pedir\n"
+                    "Qualquer dúvida estou à disposição 🫶"
+                ),
+                url=link_da_vitrine(self.store),
+                foto=foto_do_cardapio(self.store),
+            )
+
         # O botão quem desenha é a Meta ("View catalog", texto fixo) — mandar
         # tocar em "Ver catálogo" apontava para um botão que não existe.
-        if (intent_data or {}).get('reply_id') == 'add_more_items':
+        if montando_aqui:
             corpo = "Aqui está nosso cardápio 😋\nToque no botão abaixo pra escolher e montar seu pedido"
         else:
             corpo = (

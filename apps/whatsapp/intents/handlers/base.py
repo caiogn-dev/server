@@ -164,6 +164,28 @@ class HandlerResult:
         )
 
     @classmethod
+    def cardapio_no_site(
+        cls,
+        body: str,
+        url: str,
+        foto: Optional[str] = None,
+        botao: str = 'Ver cardápio',
+    ) -> 'HandlerResult':
+        """Foto nossa + botão que abre o cardápio no site (dono, 23/12)."""
+        return cls(
+            response_text=f"{body}\n{url}",
+            use_interactive=True,
+            interactive_type='cta_url',
+            interactive_data={
+                'body': body,
+                'url': url,
+                'display_text': botao,
+                'header_image_url': foto or None,
+                'footer': None,
+            },
+        )
+
+    @classmethod
     def needs_llm(cls) -> 'HandlerResult':
         return cls(requires_llm=True)
 
