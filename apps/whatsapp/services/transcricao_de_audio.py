@@ -1,10 +1,20 @@
-"""Voz do cliente → texto, pelo Whisper large-v3 hospedado na NVIDIA (NVCF/Riva).
+"""Voz do cliente → texto.
+
+Quem ouve primeiro é o Scribe da ElevenLabs (a mesma chave da voz do Dex). A
+NVIDIA (Whisper via NVCF/Riva) fica de reserva.
+
+Por quê (23/12): a NVIDIA tirou o Whisper do ar em 18/12 ("Function not found
+for account"). De 18 a 23/12, 0 de 26 áudios viraram texto e o robô ficou
+calado. Os modelos que sobraram lá (parakeet multilíngue, nemotron-asr)
+ficaram 20 s pendurados e voltaram vazios num áudio em português. O Scribe
+transcreveu o mesmo áudio em 1,2 s, certo. Custo medido: ~4 créditos a cada
+12 s de áudio.
 
 Medido em 23/11 com áudio real de cliente (ogg/opus do WhatsApp, 15 s):
 - whisper-large-v3: 1,5 s, transcrição perfeita em português;
 - parakeet multilíngue: 1,6 s, mas trocou palavras ("Faze gather personalizar tabo").
 
-Nunca levanta exceção: sem chave, sem biblioteca ou com a NVIDIA fora, devolve
+Nunca levanta exceção: sem chave, sem biblioteca ou com os dois fora, devolve
 '' e o áudio segue como antes (entra no inbox, o bot não responde).
 """
 import logging
@@ -22,6 +32,15 @@ LIMITE_S = 20
 def transcrever(conteudo: bytes, idioma: str = 'pt') -> str:
     if not conteudo:
         return ''
+    if getattr(settings, 'ELEVENLABS_API_KEY', ''):
+        from apps.whatsapp.services import voz_do_dex
+        texto = voz_do_dex.ouvir(conteudo, 'audio.ogg')
+        if texto:
+            return texto
+    return _pela_nvidia(conteudo, idioma)
+
+
+def _pela_nvidia(conteudo: bytes, idioma: str) -> str:
     chave = getattr(settings, 'NVIDIA_API_KEY', '') or ''
     if not chave:
         return ''

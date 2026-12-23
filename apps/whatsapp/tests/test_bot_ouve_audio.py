@@ -88,6 +88,38 @@ class TranscreverTest(SimpleTestCase):
             self.assertEqual(transcricao_de_audio.transcrever(b'ogg'), '')
 
 
+@override_settings(NVIDIA_API_KEY='chave-teste', ELEVENLABS_API_KEY='chave-eleven')
+class TranscreverPelaElevenLabsTest(SimpleTestCase):
+    """23/12: a NVIDIA tirou o Whisper do ar em 18/12 ("Function not found for
+    account"). De 18 a 23/12, 0 de 26 áudios viraram texto e o robô ficou
+    calado (Wanny, 08:17). O Scribe da ElevenLabs ouve primeiro; a NVIDIA fica
+    de reserva."""
+
+    def test_elevenlabs_ouve_primeiro_e_a_nvidia_nem_e_chamada(self):
+        modulos, chamadas = _riva_falso(['da nvidia'])
+        with mock.patch.dict(sys.modules, modulos), \
+             mock.patch('apps.whatsapp.services.voz_do_dex.ouvir', return_value='Quero uma salada') as ouvir:
+            self.assertEqual(transcricao_de_audio.transcrever(b'ogg'), 'Quero uma salada')
+        ouvir.assert_called_once()
+        self.assertEqual(ouvir.call_args.args[0], b'ogg')
+        self.assertTrue(ouvir.call_args.args[1].endswith('.ogg'))
+        self.assertNotIn('bytes', chamadas)
+
+    def test_elevenlabs_sem_texto_cai_na_nvidia(self):
+        modulos, _ = _riva_falso(['da nvidia'])
+        with mock.patch.dict(sys.modules, modulos), \
+             mock.patch('apps.whatsapp.services.voz_do_dex.ouvir', return_value=''):
+            self.assertEqual(transcricao_de_audio.transcrever(b'ogg'), 'da nvidia')
+
+    @override_settings(ELEVENLABS_API_KEY='')
+    def test_sem_chave_da_elevenlabs_vai_direto_na_nvidia(self):
+        modulos, _ = _riva_falso(['da nvidia'])
+        with mock.patch.dict(sys.modules, modulos), \
+             mock.patch('apps.whatsapp.services.voz_do_dex.ouvir') as ouvir:
+            self.assertEqual(transcricao_de_audio.transcrever(b'ogg'), 'da nvidia')
+        ouvir.assert_not_called()
+
+
 class AudioChegaComTextoTest(SimpleTestCase):
     def _montar(self, tipo, dados):
         service = WebhookService.__new__(WebhookService)
