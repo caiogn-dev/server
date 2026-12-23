@@ -13,6 +13,18 @@ logger = logging.getLogger(__name__)
 _DRINK_KEYWORDS = ('bebida', 'drink', 'refresc', 'suco', 'refrigerante', 'beber')
 
 
+def capa_do_catalogo(loja) -> Optional[str]:
+    """SKU do item cuja foto vai na capa do catálogo do WhatsApp (dono, 23/12).
+
+    Sem isso a Meta põe a foto do primeiro item do catálogo — na Cê, um combo.
+    Fica em `Store.metadata['atendimento']['capa_do_catalogo']` (o "Content ID"
+    do item no catálogo do WhatsApp).
+    """
+    atendimento = ((getattr(loja, 'metadata', None) or {}).get('atendimento') or {})
+    sku = str(atendimento.get('capa_do_catalogo') or '').strip()
+    return sku or None
+
+
 def _is_drink_category(cat_name: str) -> bool:
     n = cat_name.lower()
     return any(kw in n for kw in _DRINK_KEYWORDS)
@@ -297,18 +309,21 @@ class MenuRequestHandler(IntentHandler):
         # Dono, 14/12: catálogo aqui E o site — quem ainda está escolhendo vai
         # pelo site; quem está decidido pede aqui. Quem já está montando o
         # pedido aqui ("adicionar mais") recebe só o catálogo.
+        # O botão quem desenha é a Meta ("View catalog", texto fixo) — mandar
+        # tocar em "Ver catálogo" apontava para um botão que não existe.
         if (intent_data or {}).get('reply_id') == 'add_more_items':
-            corpo = "Aqui está nosso cardápio 😋\nToque em *Ver catálogo* pra escolher e montar seu pedido"
+            corpo = "Aqui está nosso cardápio 😋\nToque no botão abaixo pra escolher e montar seu pedido"
         else:
             corpo = (
                 "Aqui está nosso cardápio 😋\n"
-                "Toque em *Ver catálogo* pra pedir por aqui\n"
+                "Toque no botão abaixo pra pedir por aqui\n"
                 f"Ou pelo site: {link_da_vitrine(self.store)}\n"
                 "Qualquer dúvida estou à disposição 🫶"
             )
         return HandlerResult.catalog_message(
             body=corpo,
             footer=drink_footer or "Adicione quantos itens quiser!",
+            thumbnail_product_retailer_id=capa_do_catalogo(self.store),
             fallback_sections=sections,
         )
 

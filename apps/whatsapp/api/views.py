@@ -562,9 +562,11 @@ class MessageViewSet(viewsets.ReadOnlyModelViewSet):
         # catálogo do WhatsApp e chega como mensagem não-selecionável.
         body_text = data.get('body_text') or (
             f'📋 *Cardápio - {store.name}*\n\n'
-            'Toque em *Ver catálogo* para escolher seus produtos. 🛒'
+            'Toque no botão abaixo para escolher seus produtos. 🛒'
         )
         footer = data.get('footer') or 'Adicione quantos itens quiser!'
+
+        from apps.whatsapp.intents.handlers.catalog import capa_do_catalogo
 
         service = MessageService()
         message = service.send_catalog_message(
@@ -572,6 +574,7 @@ class MessageViewSet(viewsets.ReadOnlyModelViewSet):
             to=to,
             body_text=body_text,
             footer=footer,
+            thumbnail_product_retailer_id=capa_do_catalogo(store),
             metadata=data.get('metadata', {}),
         )
 

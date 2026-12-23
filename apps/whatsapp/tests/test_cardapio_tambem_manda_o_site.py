@@ -24,7 +24,7 @@ class CardapioTambemMandaOSiteTest(_Base):
         self.assertEqual(result.interactive_type, 'catalog_message')
         corpo = result.interactive_data['body']
         self.assertIn(link_da_vitrine(self.store), corpo)
-        self.assertIn('Ver catálogo', corpo)
+        self.assertIn('botão abaixo', corpo)
         self.assertIn('à disposição', corpo)
 
     def test_pedir_o_cardapio_escrevendo_tambem_leva_o_link(self):

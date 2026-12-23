@@ -1966,15 +1966,31 @@ class WebhookService:
             return
 
         if unified_response.interactive_type == 'catalog_message':
-            try:
+            capa = interactive_data.get('thumbnail_product_retailer_id')
+
+            def _catalogo(capa_da_vez):
                 svc.send_catalog_message(
                     account_id=account_id,
                     to=message.from_number,
                     body_text=interactive_data.get('body') or unified_response.content,
                     footer=footer,
-                    thumbnail_product_retailer_id=interactive_data.get('thumbnail_product_retailer_id'),
+                    thumbnail_product_retailer_id=capa_da_vez,
                     reply_to=str(message.whatsapp_message_id),
                 )
+
+            try:
+                try:
+                    _catalogo(capa)
+                except Exception as exc_capa:
+                    if not capa:
+                        raise
+                    # SKU da capa saiu do catálogo: vai sem capa (foto do 1º
+                    # item) em vez de perder o carrinho nativo por causa da foto.
+                    logger.warning(
+                        '[pipeline] Catalog thumbnail %s refused, sending without it: %s',
+                        capa, exc_capa, extra={'message_id': str(message.id)},
+                    )
+                    _catalogo(None)
                 return
             except Exception as exc:
                 logger.warning(
