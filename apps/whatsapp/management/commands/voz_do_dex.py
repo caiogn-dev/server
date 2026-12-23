@@ -4,6 +4,7 @@
     manage.py voz_do_dex ce-saladas ligar        # áudio recebe áudio
     manage.py voz_do_dex ce-saladas desligar
     manage.py voz_do_dex ce-saladas ligar --voz <voice_id da ElevenLabs>
+    manage.py voz_do_dex ce-saladas ligar --modelo eleven_multilingual_v2
 
 Sem ELEVENLABS_API_KEY no .env o robô segue escrevendo, mesmo ligado.
 """
@@ -20,8 +21,9 @@ class Command(BaseCommand):
         parser.add_argument('slug', nargs='?')
         parser.add_argument('acao', nargs='?', choices=['ligar', 'desligar'])
         parser.add_argument('--voz', default='', help='voice_id da ElevenLabs só desta loja')
+        parser.add_argument('--modelo', default='', help='modelo da ElevenLabs só desta loja')
 
-    def handle(self, *args, slug=None, acao=None, voz='', **opcoes):
+    def handle(self, *args, slug=None, acao=None, voz='', modelo='', **opcoes):
         if not slug:
             return self._listar()
         if not acao:
@@ -35,6 +37,8 @@ class Command(BaseCommand):
         atendimento['voz'] = 'ligado' if acao == 'ligar' else 'desligado'
         if voz:
             atendimento['voz_id'] = voz
+        if modelo:
+            atendimento['voz_modelo'] = modelo
         metadata['atendimento'] = atendimento
         loja.metadata = metadata
         loja.save(update_fields=['metadata'])

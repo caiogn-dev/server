@@ -37,9 +37,10 @@ class _Resposta:
 
 class TextoFaladoTest(SimpleTestCase):
     def test_reais_viram_palavras(self):
-        self.assertEqual(voz_do_dex.texto_falado('Fica R$ 32,90.'), 'Fica 32 reais e 90 centavos.')
+        # 23/12: "30 e 75", como a gente fala (ver test_dex_fala_natural).
+        self.assertEqual(voz_do_dex.texto_falado('Fica R$ 32,90.'), 'Fica 32 e 90.')
         self.assertEqual(voz_do_dex.texto_falado('Entrega R$\u00a08,00'), 'Entrega 8 reais')
-        self.assertEqual(voz_do_dex.texto_falado('R$ 1,50'), '1 real e 50 centavos')
+        self.assertEqual(voz_do_dex.texto_falado('R$ 1,50'), '1 e 50')
         self.assertEqual(voz_do_dex.texto_falado('R$ 0,50'), '50 centavos')
         self.assertEqual(voz_do_dex.texto_falado('R$ 1.234,00'), '1234 reais')
 
@@ -174,6 +175,7 @@ class ResponderEmVozTest(SimpleTestCase):
         filtro.select_related.return_value.first.return_value = entrada
         enviado = mock.Mock(content={}, id='m1')
         with mock.patch.object(Message.objects, 'filter', return_value=filtro), \
+                mock.patch.object(voz_do_dex, 'jeito_de_falar', side_effect=lambda t: t), \
                 mock.patch.object(voz_do_dex, 'falar', return_value=audio) as falar, \
                 mock.patch.object(voz_do_dex, 'WhatsAppAPIService') as api, \
                 mock.patch.object(voz_do_dex, 'MessageService') as servico, \
@@ -217,6 +219,7 @@ class ResponderEmVozTest(SimpleTestCase):
         filtro = mock.Mock()
         filtro.select_related.return_value.first.return_value = self._entrada()
         with mock.patch.object(Message.objects, 'filter', return_value=filtro), \
+                mock.patch.object(voz_do_dex, 'jeito_de_falar', side_effect=lambda t: t), \
                 mock.patch.object(voz_do_dex, 'falar', return_value=b'OggS'), \
                 mock.patch.object(voz_do_dex, 'WhatsAppAPIService') as api, \
                 mock.patch.object(voz_do_dex, 'MessageService') as servico:

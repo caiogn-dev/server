@@ -14,6 +14,7 @@ vazio/False e quem chamou manda o texto como sempre.
 """
 import io
 import logging
+import os
 import re
 import unicodedata
 import uuid
@@ -47,6 +48,11 @@ def voz_da_loja(loja) -> str:
     return _atendimento(loja).get('voz_id') or getattr(settings, 'ELEVENLABS_VOZ_DO_DEX', '') or ''
 
 
+def modelo_da_loja(loja) -> str:
+    """Modelo da ElevenLabs desta loja (troca sem recriar container) ou o padrão."""
+    return _atendimento(loja).get('voz_modelo') or getattr(settings, 'ELEVENLABS_MODELO', '') or 'eleven_flash_v2_5'
+
+
 _LINK = re.compile(r'https?://|www\.|\b[\w-]+\.(?:com|br|la|me|ly)\b/?', re.I)
 _CODIGO = re.compile(r'\d{20,}|000201')
 _ITEM_DE_LISTA = re.compile(r'^\s*(?:[-•*▪]|\d+[.)])\s')
@@ -64,16 +70,24 @@ def cabe_em_voz(texto: str) -> bool:
 
 
 # ── Texto → fala ─────────────────────────────────────────────────────────
+# 23/12, dono, ouvindo a 1ª nota de voz: "ficou muito robotizado… não precisa
+# falar desse jeito tão certinho… tipo ah hoje é nossa promoção é almôndega,
+# ela tá saindo por 30 e 75… é o atendimento no geral". Duas camadas: as
+# REGRAS abaixo valem sempre; o JEITO DE FALAR (IA) reescreve por cima, e só
+# vale se mantiver os mesmos números.
 
 def _reais(m) -> str:
     inteiro = int(m.group(1).replace('.', ''))
     centavos = int(m.group(2) or 0)
-    partes = []
+    real = lambda n: f'{n} {"real" if n == 1 else "reais"}'  # noqa: E731
+    centavo = lambda n: f'{n} {"centavo" if n == 1 else "centavos"}'  # noqa: E731
+    if inteiro and centavos >= 10:
+        return f'{inteiro} e {centavos}'          # "30 e 75", como a gente fala
+    if inteiro and centavos:
+        return f'{real(inteiro)} e {centavo(centavos)}'
     if inteiro:
-        partes.append(f'{inteiro} {"real" if inteiro == 1 else "reais"}')
-    if centavos:
-        partes.append(f'{centavos} {"centavo" if centavos == 1 else "centavos"}')
-    return ' e '.join(partes) or '0 reais'
+        return real(inteiro)
+    return centavo(centavos) if centavos else '0 reais'
 
 
 def _sem_emoji(texto: str) -> str:
@@ -85,18 +99,209 @@ def _sem_emoji(texto: str) -> str:
     )
 
 
+def _plural(n: str, um: str, varios: str) -> str:
+    return f'{n} {um if n == "1" else varios}'
+
+
+def _caixa_alta(m) -> str:
+    palavra = m.group(0)
+    if palavra == 'PIX':
+        return 'pix'
+    return palavra.capitalize() if len(palavra) >= 4 else palavra
+
+
+_PRECO_ANTIGO = [
+    # ~R$ 44,99~ (riscado no WhatsApp) e (de R$ 44,99): só o preço que vale.
+    (re.compile(r'~[^~\n]*R\$[^~\n]*~'), ''),
+    (re.compile(r'\s*\(\s*(?:de|era|antes)?\s*:?\s*R\$\s*[\d.,]+\s*\)', re.I), ''),
+    (re.compile(r'\b[Dd]e\s+R\$\s*[\d.,]+\s+(?=por\s+R\$)'), ''),
+]
+_TROCAS = [
+    (re.compile(r'R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?'), _reais),
+    (re.compile(r'#\s?(\d+)'), r'número \1'),
+    (re.compile(r'(\d+)\s*(?:-|–|a|até)\s*(\d+)\s*min(?:utos?)?\b'), r'\1 a \2 minutos'),
+    (re.compile(r'(\d+)\s*min(?:utos?)?\b'), lambda m: _plural(m.group(1), 'minuto', 'minutos')),
+    (re.compile(r'\b(\d{1,2})h(\d{2})\b'), r'\1 e \2'),
+    (re.compile(r'\b(\d{1,2}):00\b'), lambda m: _plural(m.group(1), 'hora', 'horas')),
+    (re.compile(r'\b(\d{1,2}):(\d{2})\b'), r'\1 e \2'),
+    (re.compile(r'\b(\d{1,2})\s?h\b'), lambda m: _plural(m.group(1), 'hora', 'horas')),
+    (re.compile(r'(\d+)\s?%'), r'\1 por cento'),
+    (re.compile(r'(\d+)\s?km\b', re.I), lambda m: _plural(m.group(1), 'quilômetro', 'quilômetros')),
+    (re.compile(r'(\d+)\s?kg\b', re.I), lambda m: _plural(m.group(1), 'quilo', 'quilos')),
+    (re.compile(r'(\d+)\s?g\b'), lambda m: _plural(m.group(1), 'grama', 'gramas')),
+    (re.compile(r'\bc/\s*'), 'com '),
+    (re.compile(r'\bs/\s*'), 'sem '),
+    (re.compile(r'\bp/\s*'), 'pra '),
+    (re.compile(r'\bvc\b'), 'você'),
+    (re.compile(r'\bVc\b'), 'Você'),
+]
+# Tom de formulário → tom de conversa.
+_CONVERSA = [
+    (re.compile(r'\bDeseja\b'), 'Quer'),
+    (re.compile(r'\bdeseja\b'), 'quer'),
+    (re.compile(r'\b([Vv])ocê gostaria de\b'), r'\1ocê quer'),
+    (re.compile(r'\bGostaria de\b'), 'Quer'),
+    (re.compile(r'\bgostaria de\b'), 'quer'),
+    (re.compile(r'\bincluir(?= n[oa] (?:seu |sua )?pedido)'), 'colocar'),
+    (re.compile(r'\bEstá\b'), 'Tá'),
+    (re.compile(r'\bestá\b'), 'tá'),
+    (re.compile(r'\bPara\b'), 'Pra'),
+    (re.compile(r'\bpara\b'), 'pra'),
+    (re.compile(r'\b([Pp])ra os\b'), r'\1ros'),
+    (re.compile(r'\b([Pp])ra o\b'), r'\1ro'),
+    (re.compile(r'\b([Pp])ra as\b'), r'\1ras'),
+    (re.compile(r'\b([Pp])ra a\b'), r'\1ra'),
+]
+_ITEM = re.compile(r'^\s*(?:[-•▪*]|\d+[.)])\s+')
+
+
 def texto_falado(texto: str) -> str:
+    """Regras fixas de fala: o que a voz lê tem que soar como gente falando."""
     t = (texto or '').replace('\u00a0', ' ')
-    t = re.sub(r'R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?', _reais, t)
+    for padrao, troca in _PRECO_ANTIGO + _TROCAS:
+        t = padrao.sub(troca, t)
     t = _sem_emoji(t)
-    # Marcação do WhatsApp (*negrito*, _itálico_, ~riscado~, `mono`).
-    t = re.sub(r'[*_~`]', '', t)
+
+    # Cada linha vira uma frase; marcador de item sai.
+    linhas = [_ITEM.sub('', linha).strip() for linha in t.splitlines()]
+    linhas = [linha for linha in linhas if linha]
+    frases = [
+        linha if (i == len(linhas) - 1 or linha[-1] in '.!?,;:…') else linha + '.'
+        for i, linha in enumerate(linhas)
+    ]
+    t = ' '.join(frases)
+
+    t = re.sub(r'[*_~`]', '', t)                      # *negrito* _itálico_ ~riscado~ `mono`
+    t = re.sub(r'\s*\(([^()]*)\)', r', \1,', t)       # (detalhe) → pausa
+    t = re.sub(r':\s+', ', ', t)                       # "Previsão: 40" → pausa
+    t = re.sub(r'\b[A-ZÀ-Ý]{2,}\b', _caixa_alta, t)    # SALADA CAESAR não é soletrada
+    for padrao, troca in _CONVERSA:
+        t = padrao.sub(troca, t)
+
     t = re.sub(r'[ \t]+', ' ', t)
-    t = re.sub(r' +([.,!?])', r'\1', t)
-    return t.strip()
+    t = re.sub(r'\s+([.,!?;])', r'\1', t)
+    t = re.sub(r',\s*([.!?])', r'\1', t)
+    t = re.sub(r',(?:\s*,)+', ',', t)
+    t = re.sub(r'([.!?])\s*\.', r'\1', t)
+    t = re.sub(r'^[\s,]+|[\s,]+$', '', t)
+    return t
 
 
-def falar(texto: str, voz: str = '', formato: str = 'ogg') -> bytes:
+# ── Jeito de falar (IA) ──────────────────────────────────────────────────
+
+URL_DA_IA = 'https://integrate.api.nvidia.com/v1/chat/completions'
+MODELO_DA_FALA = 'nvidia/nemotron-3.5-super-vl-120b-a12b'   # o mesmo dos atendentes
+LIMITE_DA_FALA_S = 8
+
+REGRAS_DE_FALA = """Você é o Dex, atendente de uma loja de comida com delivery em Palmas (TO).
+Reescreva a resposta do atendimento abaixo para ela virar uma MENSAGEM DE VOZ no WhatsApp,
+do jeito que uma pessoa simpática fala num áudio. Vale para qualquer assunto: pedido,
+prazo de entrega, endereço, horário, pagamento, cardápio, promoção, dúvida, agradecimento.
+
+Regras:
+1. Fale como gente fala no áudio do WhatsApp: informal, caloroso e direto. Use "tá", "pra",
+   "a gente", "rapidinho", "beleza" quando couber, sem gíria forçada.
+2. Frases curtas, uma ideia por frase. Na maioria das vezes comece direto, sem interjeição.
+   De vez em quando vale abrir com "Oi!", "Ah,", "Então," ou "Olha," — varie, nunca repita
+   o mesmo começo toda hora, e evite "Opa".
+3. Mantenha TODOS os números exatamente como estão, em algarismos (preço, prazo, horário,
+   número do pedido, quantidade). Dinheiro já vem como se fala ("30 e 75", "8 reais"):
+   não troque por "reais e centavos" nem escreva R$. Nunca invente número.
+4. Não invente nem tire informação: produtos, valores, prazos, endereço e a pergunta feita
+   ao cliente continuam lá. Não acrescente pergunta, oferta ou promessa que não estava no
+   original. Pode tirar só formalidade e repetição.
+   "Tá bom?" e "beleza?" só de vez em quando, e nunca depois de notícia ruim.
+5. Nada de lista, tópicos, parênteses, asteriscos, emoji ou link. Lista vira frase corrida.
+6. Pergunta ao cliente vai no fim, simples ("Quer que eu coloque no pedido?").
+7. Tamanho parecido com o original. Responda só com a fala, sem aspas e sem explicar.
+
+Exemplos:
+Escrito: Seu pedido número 1234 foi confirmado! Previsão de entrega, 40 a 50 minutos.
+Falado: Seu pedido 1234 tá confirmado! Deve chegar aí em uns 40 a 50 minutos.
+
+Escrito: Pra calcular a taxa de entrega, por favor, envie sua localização ou o endereço completo.
+Falado: Pra eu calcular a entrega, me manda sua localização ou o endereço completinho?
+
+Escrito: Hoje tem Almôndega Premium em promoção, 30 e 75. Quer colocar no seu pedido?
+Falado: Ah, hoje a nossa promoção é a Almôndega Premium, tá saindo por 30 e 75! Quer que eu coloque no seu pedido?
+
+Escrito: Funcionamos de segunda a sábado, das 10 horas às 15 horas.
+Falado: A gente abre de segunda a sábado, das 10 horas às 15 horas.
+
+Escrito: A taxa de entrega pro seu endereço fica 8 reais e o total fica 47 e 90.
+Falado: Então, a entrega pro seu endereço fica 8 reais, e o total dá 47 e 90.
+
+Escrito: Recebemos seu pagamento! Seu pedido já foi pra cozinha.
+Falado: Oba, pagamento recebido! Seu pedido já foi pra cozinha, tá?
+
+Escrito: Obrigado pela preferência! Qualquer dúvida, estamos à disposição.
+Falado: Brigadão pela preferência! Precisando, é só chamar aqui, tá bom?"""
+
+_NUMERO = re.compile(r'\d+')
+
+
+def _fala_nao_confere(base: str, fala: str) -> str:
+    """Motivo para recusar a fala da IA ('' = confere)."""
+    if not fala:
+        return 'vazia'
+    if _LINK.search(fala):
+        return 'link'
+    if len(fala) > max(len(base) * 1.6, len(base) + 120):
+        return 'longa'
+    if set(_NUMERO.findall(fala)) != set(_NUMERO.findall(base)):
+        return 'números'
+    return ''
+
+
+def jeito_de_falar(texto: str) -> str:
+    """A fala do Dex: reescrita pela IA como áudio de WhatsApp, ou só as regras."""
+    base = texto_falado(texto)
+    chave = getattr(settings, 'NVIDIA_API_KEY', '') or ''
+    if not chave or not base:
+        return base
+    try:
+        r = requests.post(
+            URL_DA_IA,
+            timeout=LIMITE_DA_FALA_S,
+            headers={'Authorization': f'Bearer {chave}'},
+            json={
+                'model': os.environ.get('NVIDIA_FALA_MODEL') or MODELO_DA_FALA,
+                'max_tokens': 400,
+                'temperature': 0.5,
+                'chat_template_kwargs': {'enable_thinking': False},
+                'messages': [
+                    {'role': 'system', 'content': REGRAS_DE_FALA},
+                    {'role': 'user', 'content': base},
+                ],
+            },
+        )
+        if not r.ok:
+            logger.warning('[voz_do_dex] IA da fala respondeu HTTP %s; vai pelas regras', r.status_code)
+            return base
+        bruto = (r.json()['choices'][0]['message'].get('content') or '').strip()
+    except Exception as exc:  # noqa: BLE001 — IA fora/lenta: as regras bastam
+        logger.warning('[voz_do_dex] IA da fala falhou (%s); vai pelas regras', exc)
+        return base
+
+    fala = texto_falado(bruto.strip('"“”\'').strip())
+    motivo = _fala_nao_confere(base, fala)
+    if motivo:
+        logger.info('[voz_do_dex] fala da IA recusada (%s); vai pelas regras', motivo)
+        return base
+    return fala
+
+
+# ── Voz ──────────────────────────────────────────────────────────────────
+
+def _ajuste_da_voz(modelo: str) -> dict:
+    """Menos engessada que o padrão (estabilidade 0,5, estilo 0)."""
+    if modelo.startswith('eleven_v3'):
+        # O v3 só aceita estabilidade 0 / 0,5 / 1 (criativa / natural / firme).
+        return {'stability': 0.5, 'similarity_boost': 0.8, 'use_speaker_boost': True}
+    return {'stability': 0.4, 'similarity_boost': 0.8, 'style': 0.25, 'use_speaker_boost': True}
+
+
+def falar(texto: str, voz: str = '', formato: str = 'ogg', modelo: str = '') -> bytes:
     """Nota de voz: OGG/Opus (WhatsApp) ou WAV (Instagram). Vazio se falhar."""
     chave = getattr(settings, 'ELEVENLABS_API_KEY', '') or ''
     voz = voz or getattr(settings, 'ELEVENLABS_VOZ_DO_DEX', '') or ''
@@ -104,8 +309,8 @@ def falar(texto: str, voz: str = '', formato: str = 'ogg') -> bytes:
     if not chave or not voz or not falado:
         return b''
 
-    modelo = getattr(settings, 'ELEVENLABS_MODELO', '') or 'eleven_flash_v2_5'
-    corpo = {'text': falado, 'model_id': modelo}
+    modelo = modelo or getattr(settings, 'ELEVENLABS_MODELO', '') or 'eleven_flash_v2_5'
+    corpo = {'text': falado, 'model_id': modelo, 'voice_settings': _ajuste_da_voz(modelo)}
     # Só os modelos v2.5 aceitam forçar o idioma; os outros respondem erro.
     if 'v2_5' in modelo:
         corpo['language_code'] = 'pt'
@@ -222,7 +427,8 @@ def responder_em_voz(account_id: str, to: str, texto: str, reply_to: str, metada
         if not loja_fala(loja):
             return False
 
-        audio = falar(texto, voz_da_loja(loja))
+        fala = jeito_de_falar(texto)
+        audio = falar(fala, voz_da_loja(loja), modelo=modelo_da_loja(loja))
         if not audio:
             return False
         media_id = (WhatsAppAPIService(entrada.account).upload_media(audio, 'audio/ogg', 'dex.ogg') or {}).get('id')
@@ -235,7 +441,7 @@ def responder_em_voz(account_id: str, to: str, texto: str, reply_to: str, metada
             reply_to=reply_to,
             metadata={**(metadata or {}), 'voz_do_dex': True},
             voice=True,
-            text_body=texto,
+            text_body=fala,
         )
     except Exception:
         logger.warning('[voz_do_dex] não deu para falar; vai escrito (reply_to=%s)', reply_to, exc_info=True)
@@ -286,7 +492,7 @@ def responder_em_voz_no_instagram(direct_service, conversation_id: str, conta, t
         if not loja_fala(loja):
             return False
         # O Direct aceita WAV como anexo de áudio; OGG não.
-        audio = falar(texto, voz_da_loja(loja), formato='wav')
+        audio = falar(jeito_de_falar(texto), voz_da_loja(loja), formato='wav', modelo=modelo_da_loja(loja))
         if not audio:
             return False
         direct_service.send_voice_message(conversation_id, _publicar(audio, 'instagram', 'wav'))

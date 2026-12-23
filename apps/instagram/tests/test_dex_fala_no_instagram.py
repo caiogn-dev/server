@@ -56,6 +56,7 @@ class DexFalaNoDirectTests(TestCase):
 
         with patch(f'{VOZ}._baixar', return_value=b'mp4') as baixar, \
                 patch(f'{VOZ}.ouvir', return_value=transcricao) as ouvir, \
+                patch(f'{VOZ}.jeito_de_falar', side_effect=lambda t: t), \
                 patch(f'{VOZ}.falar', return_value=audio) as falar, \
                 patch(f'{VOZ}._publicar', return_value='https://api.pastita.com.br/media/instagram/dex/a.wav') as publicar, \
                 patch('apps.agents.services.AgentService.get_agent_response',

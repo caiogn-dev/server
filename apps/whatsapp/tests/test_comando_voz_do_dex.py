@@ -40,6 +40,10 @@ class ComandoVozDoDexTests(TestCase):
         self._rodar('loja-voz', 'ligar', '--voz', 'abc123')
         self.assertEqual(self.loja.metadata['atendimento']['voz_id'], 'abc123')
 
+    def test_troca_o_modelo_da_loja_sem_recriar_container(self):
+        self._rodar('loja-voz', 'ligar', '--modelo', 'eleven_multilingual_v2')
+        self.assertEqual(self.loja.metadata['atendimento']['voz_modelo'], 'eleven_multilingual_v2')
+
     def test_sem_argumento_lista_quem_fala(self):
         self._rodar('loja-voz', 'ligar')
         self.assertIn('loja-voz', self._rodar())
