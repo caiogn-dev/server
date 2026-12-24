@@ -1,7 +1,8 @@
 """Ferramentas do Dex na LIGAÇÃO (agente de voz da ElevenLabs).
 
+    POST /api/v1/whatsapp/ligacao/<slug>/inicio/    {"caller_id"}  ← webhook de início
     GET  /api/v1/whatsapp/ligacao/<slug>/cardapio/
-    POST /api/v1/whatsapp/ligacao/<slug>/entrega/   {"endereco"}
+    POST /api/v1/whatsapp/ligacao/<slug>/entrega/   {"endereco"} ou {"usar_endereco_salvo", "cliente_ref"}
     POST /api/v1/whatsapp/ligacao/<slug>/pedido/    {"telefone", "nome", "itens", "entrega", "endereco", "observacoes"}
 
 Sem login: quem chama é a ElevenLabs, com a chave da loja no cabeçalho
@@ -19,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.stores.models import Store
+from apps.whatsapp.services import cliente_da_ligacao
 from apps.whatsapp.services import pedido_por_ligacao as ligacao
 
 logger = logging.getLogger(__name__)
@@ -45,9 +47,19 @@ class CardapioDaLigacaoView(_FerramentaDaLigacao):
 class EntregaDaLigacaoView(_FerramentaDaLigacao):
     def post(self, request, store_slug):
         endereco = str(request.data.get('endereco') or '').strip()
-        if not endereco:
+        salvo = request.data.get('usar_endereco_salvo')
+        if not endereco and not ligacao._sim(salvo):
             return Response({'detail': 'Informe o endereco.'}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ligacao.cotar_entrega(self.loja, endereco))
+        return Response(ligacao.cotar_entrega(
+            self.loja, endereco, cliente_ref=request.data.get('cliente_ref'), usar_endereco_salvo=salvo,
+        ))
+
+
+class InicioDaLigacaoView(_FerramentaDaLigacao):
+    """Webhook de início da ElevenLabs: quem está ligando, antes de atender."""
+
+    def post(self, request, store_slug):
+        return Response(cliente_da_ligacao.inicio(self.loja, request.data))
 
 
 class PedidoDaLigacaoView(_FerramentaDaLigacao):

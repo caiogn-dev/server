@@ -151,20 +151,49 @@ def _falta_quadra(loja, endereco: str) -> bool:
     return not ('quadra' in dado and 'setor' in dado)
 
 
-def _cotar(loja, endereco: str) -> dict:
+def _cotar(loja, endereco: str, lat=None, lng=None) -> dict:
+    """Com pino (endereço salvo) a taxa sai do PONTO, como no checkout."""
     from apps.stores.services.unified_delivery_service import UnifiedDeliveryService
 
-    return UnifiedDeliveryService.calculate_delivery_fee(loja, delivery_method='delivery', address_text=endereco) or {}
+    return UnifiedDeliveryService.calculate_delivery_fee(
+        loja, delivery_method='delivery', address_text=endereco, lat=lat, lng=lng,
+    ) or {}
 
 
-def cotar_entrega(loja, endereco: str) -> dict:
+def _sim(valor) -> bool:
+    if isinstance(valor, bool):
+        return valor
+    return _sem_acento(valor) in {'true', 'sim', '1', 'yes', 's'}
+
+
+def _salvo_de_quem_ligou(loja, cliente_ref):
+    from apps.whatsapp.services import cliente_da_ligacao
+
+    return cliente_da_ligacao.endereco_salvo(loja, cliente_da_ligacao.telefone_da_ref(loja, cliente_ref))
+
+
+SEM_ENDERECO_SALVO = 'Não achei endereço salvo desse número. Peça o endereço com quadra e setor.'
+
+
+def cotar_entrega(loja, endereco: str, *, cliente_ref='', usar_endereco_salvo=False) -> dict:
     endereco = ' '.join(str(endereco or '').split())
+    if _sim(usar_endereco_salvo) and not endereco:
+        salvo = _salvo_de_quem_ligou(loja, cliente_ref)
+        if salvo is None:
+            return {'disponivel': False, 'falta': 'endereco', 'mensagem': SEM_ENDERECO_SALVO}
+        # O agente fala só a quadra: o endereço completo não sai daqui.
+        falado = salvo['rotulo'] or 'o endereço do último pedido'
+        return _resposta_da_cotacao(loja, _cotar(loja, salvo['texto'], salvo['lat'], salvo['lng']), falado)
     if _falta_quadra(loja, endereco):
         return {
             'disponivel': False, 'falta': 'quadra',
             'mensagem': 'Pergunte a quadra e o setor (ex.: 307 Norte). Em Palmas alameda e lote se repetem.',
         }
     cotacao = _cotar(loja, endereco)
+    return _resposta_da_cotacao(loja, cotacao, cotacao.get('raw_address') or endereco)
+
+
+def _resposta_da_cotacao(loja, cotacao: dict, endereco_falado: str) -> dict:
     if cotacao.get('fee') is None:
         # O motivo (raio, zona, região) é regra interna: fica no log.
         logger.info('[ligacao] %s fora da área: %s', loja.slug, cotacao.get('reason'))
@@ -175,7 +204,7 @@ def cotar_entrega(loja, endereco: str) -> dict:
     resposta = {
         'disponivel': True,
         'taxa': _dinheiro(cotacao['fee']),
-        'endereco_entendido': cotacao.get('raw_address') or endereco,
+        'endereco_entendido': endereco_falado,
     }
     # O prazo é o da LOJA (preparo + trajeto). O `duration_minutes` da cotação
     # é só a moto: com ele o Dex prometia "chega em 10 minutos".
@@ -312,7 +341,12 @@ def lancar_pedido(loja, dados: dict) -> dict:
     from apps.stores import billing as billing_service
     from apps.whatsapp.services.order_service import create_order_from_whatsapp
 
+    from apps.whatsapp.services.cliente_da_ligacao import telefone_da_ref
+
+    # Número dito na ligação vale; sem ele, o de quem ligou (ref assinada).
     telefone = normalize_phone_number(str(dados.get('telefone') or ''))
+    if len(telefone) < 12 or not telefone.startswith('55'):
+        telefone = telefone_da_ref(loja, dados.get('cliente_ref'))
     if len(telefone) < 12 or not telefone.startswith('55'):
         return _recusa('telefone', 'Preciso do número do WhatsApp com DDD para mandar o resumo e o Pix.')
 
@@ -340,11 +374,18 @@ def lancar_pedido(loja, dados: dict) -> dict:
     endereco = ' '.join(str(dados.get('endereco') or '').split()) if metodo == 'delivery' else ''
     addr_info = None
     if metodo == 'delivery':
-        if not endereco:
+        if not endereco and _sim(dados.get('usar_endereco_salvo')):
+            salvo = _salvo_de_quem_ligou(loja, dados.get('cliente_ref'))
+            if salvo is None:
+                return _recusa('endereco', SEM_ENDERECO_SALVO)
+            endereco = salvo['texto']
+            cotacao = _cotar(loja, endereco, salvo['lat'], salvo['lng'])
+        elif not endereco:
             return _recusa('endereco', 'Preciso do endereço de entrega, com quadra e setor.')
-        if _falta_quadra(loja, endereco):
+        elif _falta_quadra(loja, endereco):
             return _recusa('endereco', 'Falta a quadra e o setor do endereço (ex.: 307 Norte).')
-        cotacao = _cotar(loja, endereco)
+        else:
+            cotacao = _cotar(loja, endereco)
         if cotacao.get('fee') is None:
             logger.info('[ligacao] %s pedido fora da área: %s', loja.slug, cotacao.get('reason'))
             return _recusa('fora_da_area', 'Não entregamos nesse endereço. Ofereça retirada na loja.')

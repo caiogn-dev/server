@@ -4,7 +4,9 @@ WhatsApp API URLs.
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .api.comando_views import ExecutarComandoView
-from .api.ligacao_views import CardapioDaLigacaoView, EntregaDaLigacaoView, PedidoDaLigacaoView
+from .api.ligacao_views import (
+    CardapioDaLigacaoView, EntregaDaLigacaoView, InicioDaLigacaoView, PedidoDaLigacaoView,
+)
 from .api import WhatsAppAccountViewSet, MessageViewSet, MessageTemplateViewSet
 from .api.intent_views import (
     IntentStatsViewSet,
@@ -31,6 +33,7 @@ urlpatterns = [
     # cliente HTTP não decide se /cancelar precisa de confirmação.
     path('comandos/executar/', ExecutarComandoView.as_view(), name='comando-executar'),
     # Ferramentas do Dex na ligação (ElevenLabs), com a chave da loja no cabeçalho.
+    path('ligacao/<slug:store_slug>/inicio/', InicioDaLigacaoView.as_view(), name='ligacao-inicio'),
     path('ligacao/<slug:store_slug>/cardapio/', CardapioDaLigacaoView.as_view(), name='ligacao-cardapio'),
     path('ligacao/<slug:store_slug>/entrega/', EntregaDaLigacaoView.as_view(), name='ligacao-entrega'),
     path('ligacao/<slug:store_slug>/pedido/', PedidoDaLigacaoView.as_view(), name='ligacao-pedido'),
