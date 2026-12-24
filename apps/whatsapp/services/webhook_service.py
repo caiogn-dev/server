@@ -108,6 +108,29 @@ def resolve_catalog_products(store, retailer_ids):
     return resolvidos
 
 
+def resolve_catalog_combos(store, retailer_ids):
+    """Mapeia retailer_ids de COMBO do catálogo → StoreCombo ativo da loja.
+
+    O feed põe o combo como `combo-<slug>` (ex.: `combo-queridinha-especial-
+    file-de-frango`). Até 24/12 só produto era resolvido: o item chegava sem
+    nome ("1x — R$ 59,90") e 4 pedidos de combo em 30 dias caíram no humano.
+    """
+    from apps.stores.models import StoreCombo
+
+    slugs = {}
+    for rid in retailer_ids or []:
+        rid = str(rid or '')
+        if rid.lower().startswith('combo-'):
+            slugs[rid] = rid[len('combo-'):].lower()
+    if not slugs:
+        return {}
+    por_slug = {
+        c.slug.lower(): c
+        for c in StoreCombo.objects.filter(store=store, is_active=True, slug__in=set(slugs.values()))
+    }
+    return {rid: por_slug[s] for rid, s in slugs.items() if s in por_slug}
+
+
 class WebhookService:
     """Service for processing Meta webhooks."""
 
@@ -1810,6 +1833,7 @@ class WebhookService:
             if item.get('product_retailer_id')
         ]
         products = resolve_catalog_products(store, retailer_ids)
+        combos = resolve_catalog_combos(store, [r for r in retailer_ids if r not in products])
 
         pending_items = []
         item_lines = []
@@ -1824,6 +1848,24 @@ class WebhookService:
                 quantity = 1
 
             product = products.get(product_id)
+            if not product and product_id in combos:
+                # Combo sem escolha entra com as partes preenchidas. Combo com
+                # escolha não dá para montar pelo catálogo: segue como item
+                # não reconhecido (o humano fecha) até ter montagem aqui.
+                from apps.stores.services.selecao_de_combo import item_do_combo
+
+                combo = combos[product_id]
+                linha_do_combo = item_do_combo(combo, quantity)
+                if linha_do_combo is not None:
+                    subtotal = float(combo.price) * quantity
+                    pending_items.append({
+                        **linha_do_combo,
+                        'unit_price': float(combo.price),
+                        'price_source': 'whatsapp_catalog',
+                    })
+                    total += subtotal
+                    item_lines.append(f"• {quantity}x {combo.name} — {moeda(subtotal)}")
+                    continue
             if not product:
                 missing_items.append(product_id)
                 continue

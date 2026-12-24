@@ -65,7 +65,19 @@ def casar_combo(store, texto: str):
     candidatos = [
         c for c in StoreCombo.objects.filter(store=store, is_active=True) if _casa_objeto(alvo, c)
     ]
-    return _melhor(candidatos, alvo, lambda c: c.name)
+    if not candidatos:
+        return None
+    # Mais palavras em comum ganha. Só pelo nome mais curto (o `_melhor`),
+    # "almôndega + especial" virava "Queridinha + Especial" (24/12): os dois
+    # combos têm "especial" e o da Queridinha tem o nome menor.
+    return sorted(
+        candidatos,
+        key=lambda c: (
+            -max(_pontos(alvo, n) for n in _nomes(c)),
+            normalizar(c.name) != alvo,
+            len(c.name),
+        ),
+    )[0]
 
 
 def _raiz(palavra: str) -> str:

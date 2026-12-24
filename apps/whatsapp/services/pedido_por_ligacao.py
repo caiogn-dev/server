@@ -96,9 +96,46 @@ def cardapio(loja) -> dict:
 
     aberta = loja.is_open()
     resposta = {'loja': loja.name, 'aberta': aberta, 'itens': itens}
+    combos = _combos_do_cardapio(loja)
+    if combos:
+        resposta['combos'] = combos
     if not aberta:
         resposta['abre'] = _quando_abre(loja)
     return resposta
+
+
+def _combos_ativos(loja):
+    from apps.stores.models import StoreCombo
+
+    return StoreCombo.objects.filter(store=loja, is_active=True).order_by('sort_order', 'name')
+
+
+def _combos_do_cardapio(loja) -> list:
+    """Combo no cardápio do Dex (24/12): sem isto ele lançava Queridinha +
+    Especial avulsos (R$ 61,98) em vez do combo (R$ 59,90), e inventava
+    "combo fechado" quando o cliente perguntava.
+
+    `vem` = partes fixas (não pergunte); `escolher` = o que oferecer ao cliente.
+    """
+    from apps.stores.services.selecao_de_combo import partes_do_combo
+
+    saida = []
+    for combo in _combos_ativos(loja):
+        partes = partes_do_combo(combo)
+        if not partes:
+            continue
+        item = {'id': str(combo.id), 'nome': combo.name, 'preco': _dinheiro(combo.price)}
+        vem = [p.opcoes[0].nome for p in partes if p.automatica]
+        escolher = [
+            {'parte': p.rotulo, 'quantos': p.minimo or p.maximo, 'opcoes': [o.nome for o in p.opcoes]}
+            for p in partes if not p.automatica
+        ]
+        if vem:
+            item['vem'] = vem
+        if escolher:
+            item['escolher'] = escolher
+        saida.append(item)
+    return saida
 
 
 # ── entrega ─────────────────────────────────────────────────────────────────
@@ -192,19 +229,71 @@ def _achar_sabor(produto, item: dict):
     return None
 
 
+class ComboIncompleto(Exception):
+    """O combo pedido tem escolha que o cliente ainda não fez."""
+
+
+def _achar_combo(loja, item: dict):
+    from apps.stores.services.busca_de_produto import casar_combo, normalizar
+
+    # O Dex pode mandar o id do combo no campo de produto: aceita os dois.
+    cid = str(item.get('combo_id') or item.get('produto_id') or item.get('id') or '').strip()
+    combos = list(_combos_ativos(loja))
+    if cid:
+        for combo in combos:
+            if str(combo.id) == cid:
+                return combo
+    pediu_combo = bool(item.get('combo'))
+    nome = str(item.get('combo') or item.get('nome') or item.get('produto') or '').strip()
+    if not nome:
+        return None
+    alvo = normalizar(nome)
+    exato = [c for c in combos if normalizar(c.name) == alvo]
+    if exato:
+        return exato[0]
+    if pediu_combo:
+        return casar_combo(loja, nome)
+    # Veio no campo `nome` (como produto): só aceita combo de nome inteiro,
+    # senão "Salada Caesar" esgotada viraria o combo "Monte sua Salada".
+    contidos = [c for c in combos if alvo in normalizar(c.name)]
+    return contidos[0] if len(contidos) == 1 else None
+
+
+def _linha_de_combo(combo, item: dict, quantidade: int) -> dict:
+    from apps.stores.services.selecao_de_combo import montar
+
+    escolhas = item.get('escolhas') or item.get('sabores') or []
+    if isinstance(escolhas, str):
+        escolhas = [e for e in escolhas.split(',')]
+    montagem = montar(combo, escolhas)
+    if not montagem.ok:
+        raise ComboIncompleto(f'{combo.name}: {montagem.mensagem()}')
+    return {'combo_id': str(combo.id), 'quantity': quantidade, 'group_selections': montagem.group_selections}
+
+
 def _itens_do_pedido(loja, bruto) -> tuple[list, list]:
-    """(itens para o checkout, nomes que não estão à venda)."""
+    """(itens para o checkout, nomes que não estão à venda).
+
+    Levanta `ComboIncompleto` quando um combo veio sem a escolha do cliente.
+    """
     produtos = list(_a_venda(loja))
     itens, faltou = [], []
     for item in _lista_de_itens(bruto):
-        produto = _achar_produto(produtos, item)
-        if produto is None:
-            faltou.append(str(item.get('produto') or item.get('nome') or item.get('produto_id') or '?'))
-            continue
         try:
             quantidade = max(int(item.get('quantidade') or item.get('quantity') or 1), 1)
         except (TypeError, ValueError):
             quantidade = 1
+        # Combo primeiro quando o Dex disse que é combo; pelo nome, só se
+        # nenhum produto casar ("Queridinha" é produto, "Queridinha +
+        # Especial Filé de Frango" é combo).
+        produto = None if (item.get('combo') or item.get('combo_id')) else _achar_produto(produtos, item)
+        if produto is None:
+            combo = _achar_combo(loja, item)
+            if combo is not None:
+                itens.append(_linha_de_combo(combo, item, quantidade))
+                continue
+            faltou.append(str(item.get('combo') or item.get('produto') or item.get('nome') or item.get('produto_id') or '?'))
+            continue
         linha = {'product_id': str(produto.id), 'quantity': quantidade}
         sabor = _achar_sabor(produto, item)
         if sabor is not None:
@@ -237,7 +326,11 @@ def lancar_pedido(loja, dados: dict) -> dict:
         logger.info('[ligacao] %s não aceita pedido agora (plano)', loja.slug)
         return _recusa('indisponivel', 'Não consigo lançar pedido agora. Peça pelo site ou WhatsApp.')
 
-    itens, faltou = _itens_do_pedido(loja, dados.get('itens'))
+    try:
+        itens, faltou = _itens_do_pedido(loja, dados.get('itens'))
+    except ComboIncompleto as erro:
+        # O Dex oferece as opções ao cliente e chama de novo com `escolhas`.
+        return _recusa('combo', f'{erro} Pergunte ao cliente e mande as escolhas.')
     if faltou:
         return _recusa('item', f'Não está à venda agora: {", ".join(faltou)}. Confira no cardápio.')
     if not itens:

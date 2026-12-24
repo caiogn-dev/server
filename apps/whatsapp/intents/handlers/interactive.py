@@ -774,6 +774,8 @@ class InteractiveReplyHandler(IntentHandler):
         return self._create_order_for_product(product, 1)
 
     def _handle_add_to_cart(self, reply_id: str) -> HandlerResult:
+        if reply_id.startswith('add_combo_'):
+            return self._handle_add_combo(reply_id)
         parts = reply_id.split('_')
         if len(parts) < 3:
             return HandlerResult.text("Erro ao processar pedido. Tente novamente.")
@@ -790,6 +792,43 @@ class InteractiveReplyHandler(IntentHandler):
             logger.error('[InteractiveReplyHandler] Error fetching product %s: %s', product_id, exc)
             return HandlerResult.text("Erro ao buscar produto. Tente novamente.")
         return self._create_order_for_product(product, quantity)
+
+    def _handle_add_combo(self, reply_id: str) -> HandlerResult:
+        """Botão "🛒 Quero esse" de combo sem escolha: `add_combo_<uuid>_<qtd>`.
+
+        Até 24/12 caía no parser de produto, que buscava o id "combo_<uuid>"
+        em StoreProduct e respondia "Erro ao buscar produto" — o combo sem
+        escolha não fechava pelo botão que o próprio robô oferecia.
+        """
+        from apps.stores.models import StoreCombo
+        from apps.stores.services.selecao_de_combo import item_do_combo
+
+        resto = reply_id[len('add_combo_'):]
+        combo_id, _, qtd = resto.rpartition('_')
+        try:
+            quantidade = max(int(qtd), 1)
+        except ValueError:
+            combo_id, quantidade = resto, 1
+        if not self.store:
+            return HandlerResult.text("Loja não disponível no momento. 😔")
+        try:
+            combo = StoreCombo.objects.filter(id=combo_id, store=self.store, is_active=True).first()
+        except Exception:  # noqa: BLE001 — id que não é UUID
+            combo = None
+        if combo is None:
+            return HandlerResult.text("Esse combo não está disponível agora. 😕")
+        item = item_do_combo(combo, quantidade)
+        if item is None:
+            return HandlerResult.text(f"O *{combo.name}* tem opções para escolher — me diz quais você quer. 😊")
+        try:
+            session_manager = self._get_session_manager()
+            items = session_manager.get_pending_order_items() or []
+            items.append(item)
+            session_manager.save_pending_order_items(items)
+        except Exception as exc:
+            logger.warning('[InteractiveReplyHandler] combo não foi para o carrinho: %s', exc)
+            return HandlerResult.text("Não consegui adicionar agora — me chama que eu resolvo.")
+        return self._cart_summary_result(items, last_product=combo)
 
     def _create_order_for_product(self, product, quantity: int) -> HandlerResult:
         if not self.store:

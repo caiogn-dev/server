@@ -76,6 +76,10 @@ def grupos_do_combo(combo) -> List[Grupo]:
         ]
         if not opcoes:
             continue
+        if len(opcoes) == 1 and (g.min_selections or 0) >= 1:
+            # Parte fixa ("Queridinha + Especial", 24/12): não é escolha. Ela
+            # entra sozinha no item — ver `selecao_de_combo.selecao_automatica`.
+            continue
         grupos.append(Grupo(
             id_do_grupo=str(g.id),
             titulo=g.title or 'Escolha suas opções',

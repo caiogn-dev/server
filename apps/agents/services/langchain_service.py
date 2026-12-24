@@ -1234,7 +1234,10 @@ class LangchainService:
             if alvo in self._slug_compare(c.name)
         ]
         if not candidatos:
-            return None
+            # Do jeito que o cliente fala ("almondega + especial"): a mesma
+            # busca por palavras do robô de botões (24/12).
+            from apps.stores.services.busca_de_produto import casar_combo
+            return casar_combo(store, nome)
         return sorted(
             candidatos,
             key=lambda c: (self._slug_compare(c.name) != alvo, len(c.name)),
@@ -1374,14 +1377,26 @@ class LangchainService:
                     p for p in all_products
                     if normalized_query in _normalize(p.name)
                 ][:6]
+                # Combo também é item do cardápio. Até 24/12 a busca só via
+                # produto e o robô dizia que "Queridinha + Especial" não existia.
+                from apps.stores.models import StoreCombo
+                combos = [
+                    c for c in StoreCombo.objects.filter(store=store, is_active=True)
+                    if normalized_query in _normalize(c.name)
+                ][:4]
 
-                if not matched:
+                if not matched and not combos:
                     return f"Nenhum produto encontrado para '{nome}'."
                 lines = []
                 for p in matched:
                     cat = p.category.name if p.category else "Geral"
                     desc = f" — {p.description[:70]}..." if getattr(p, "description", "") else ""
                     lines.append(f"[{cat}] {p.name} — R$ {p.preco_vigente()}{desc} (id: {p.id})")
+                for c in combos:
+                    lines.append(
+                        f"[Combo] {c.name} — {self._brl(c.price)} "
+                        "(veja com detalhes_do_combo; feche com adicionar_combo_ao_carrinho)"
+                    )
                 return "\n".join(lines)
             except Exception as exc:
                 return f"Erro ao buscar produto: {exc}"
@@ -1552,9 +1567,19 @@ class LangchainService:
                 ).exclude(
                     name__istartswith='Ingrediente'
                 ).order_by('sort_order')
-                if not cats:
+                linhas = [f"• {c.name}" for c in cats]
+                # Combo pode não ter categoria (na Cê nenhum tem): sem esta
+                # linha o robô não sabia que eles existem (24/12).
+                from apps.stores.models import StoreCombo
+                combos = [
+                    f"{c.name} ({self._brl(c.price)})"
+                    for c in StoreCombo.objects.filter(store=store, is_active=True).order_by('sort_order', 'name')
+                ]
+                if combos:
+                    linhas.append("• Combos: " + "; ".join(combos))
+                if not linhas:
                     return "Nenhuma categoria encontrada."
-                return "\n".join(f"• {c.name}" for c in cats)
+                return "\n".join(linhas)
             except Exception as exc:
                 return f"Erro ao listar categorias: {exc}"
 

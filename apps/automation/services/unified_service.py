@@ -1555,6 +1555,15 @@ class UnifiedService:
 
             texto_final = r.texto
             if r.item is not None:
+                # As partes fixas do combo não passam pela montagem (24/12):
+                # entram aqui, senão o combo fecha só com a parte escolhida.
+                from apps.stores.services.selecao_de_combo import (
+                    partes_do_combo, selecao_automatica,
+                )
+                r.item['group_selections'] = {
+                    **selecao_automatica(partes_do_combo(combo)),
+                    **(r.item.get('group_selections') or {}),
+                }
                 # A escolha confirmada vira linha do carrinho AGORA. Sem isto o
                 # bot conduzia a montagem inteira, dizia "Fechado!" e o combo
                 # sumia — a conversa toda terminava em nada.
