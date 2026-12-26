@@ -399,7 +399,13 @@ class ConversationViewSet(viewsets.ModelViewSet):
                     {'error': 'Agent not found'},
                     status=status.HTTP_404_NOT_FOUND
                 )
-        
+            # Mesma régua de assign_agent: só quem tem acesso à conta.
+            if conversation.account_id not in set(accessible_whatsapp_account_ids(agent)):
+                return Response(
+                    {'error': 'Agent does not have access to this conversation'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         conversation = service.switch_to_human(str(conversation.id), agent)
         return Response(ConversationSerializer(conversation).data)
 
