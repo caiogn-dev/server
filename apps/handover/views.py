@@ -36,6 +36,26 @@ from .serializers import (
 )
 
 
+def _resolver_atendente(conversation, user_id):
+    """Usuário informado em `assigned_to_id`, só se tiver acesso à conta da conversa.
+
+    Segurança (cross-tenant): aceitar qualquer ID atribuía a conversa a, e
+    devolvia o nome completo de, usuário de outra loja. ID inexistente ou sem
+    acesso retorna None (o chamador cai no próprio solicitante).
+    """
+    if not user_id:
+        return None
+    from django.contrib.auth import get_user_model
+    from apps.core.permissions import accessible_whatsapp_account_ids
+
+    candidato = get_user_model().objects.filter(id=user_id).first()
+    if candidato is None:
+        return None
+    if not accessible_whatsapp_account_ids(candidato).filter(id=conversation.account_id).exists():
+        return None
+    return candidato
+
+
 class IsStoreMember(permissions.BasePermission):
     """Permissão para membros da loja."""
     
@@ -123,14 +143,7 @@ class HandoverViewSet(viewsets.ViewSet):
         
         # Obter usuário atribuído (se informado)
         assigned_to_id = serializer.validated_data.get('assigned_to_id')
-        assigned_to = None
-        if assigned_to_id:
-            from django.contrib.auth import get_user_model
-            User = get_user_model()
-            try:
-                assigned_to = User.objects.get(id=assigned_to_id)
-            except User.DoesNotExist:
-                pass
+        assigned_to = _resolver_atendente(conversation, assigned_to_id)
         
         effective_agent = assigned_to or request.user
 
@@ -274,15 +287,10 @@ class HandoverRequestViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         
         # Obter usuário atribuído
-        assigned_to = request.user
         assigned_to_id = serializer.validated_data.get('assigned_to_id')
-        if assigned_to_id:
-            from django.contrib.auth import get_user_model
-            User = get_user_model()
-            try:
-                assigned_to = User.objects.get(id=assigned_to_id)
-            except User.DoesNotExist:
-                pass
+        assigned_to = _resolver_atendente(
+            handover_request.conversation, assigned_to_id
+        ) or request.user
         
         # Aprovar solicitação
         handover_request.approve(user=request.user, assigned_to=assigned_to)
