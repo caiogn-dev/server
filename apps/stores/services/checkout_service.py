@@ -2603,7 +2603,7 @@ class CheckoutService:
             # isto, três cliques viravam três links vivos do MESMO valor — o
             # cliente podia pagar dois e o painel listava três "Aguardando"
             # idênticos, sem dizer qual mandar (pedido CE-2609098839, 09/set).
-            existing_link = StorePayment.objects.filter(
+            links_pendentes = StorePayment.objects.filter(
                 order=order,
                 store=target_store,
                 payment_method=StorePayment.PaymentMethod.OTHER,
@@ -2611,7 +2611,12 @@ class CheckoutService:
                 amount=amount,
             ).exclude(payment_url='').filter(
                 Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
-            ).order_by('-created_at').first()
+            )
+            if order is None:
+                links_pendentes = CheckoutService._mesma_cobranca_avulsa(
+                    links_pendentes, payment_payload, description,
+                )
+            existing_link = links_pendentes.order_by('-created_at').first()
             if existing_link:
                 return {
                     'success': True,
@@ -2773,6 +2778,7 @@ class CheckoutService:
         status: str,
         external_reference: str = None,
         payment_method: str = None,
+        pagador: dict = None,
     ) -> StoreOrder:
         """Process payment webhook and update order/charge status.
 
@@ -2807,6 +2813,8 @@ class CheckoutService:
             if payment_method and store_payment.payment_method != payment_method:
                 store_payment.payment_method = payment_method
                 store_payment.save(update_fields=['payment_method', 'updated_at'])
+            if status == 'approved':
+                CheckoutService._identificar_pagador_do_link(store_payment, pagador)
             return CheckoutService._handle_storepayment_webhook(store_payment, status)
 
         # Fallback legado: casa o pedido diretamente pelo payment_id.
@@ -2847,6 +2855,53 @@ class CheckoutService:
 
         return CheckoutService._apply_order_webhook_status(order, status)
 
+
+    # Clique repetido no botão, não venda nova.
+    JANELA_DO_CLIQUE_REPETIDO = timedelta(minutes=5)
+
+    @staticmethod
+    def _mesma_cobranca_avulsa(links, payload, description):
+        """Sem pedido, mesmo valor não basta para ser a mesma cobrança.
+
+        26/12: um link de R$ 100 de agosto seguia pendente, e qualquer link
+        avulso novo de R$ 100 devolvia aquele, sem o nome e a descrição novos.
+        Quem traz referência própria (carteira) só reusa a MESMA referência: ela
+        diz de quem é o saldo.
+        """
+        referencia = str(payload.get('external_reference') or '').strip()
+        if referencia:
+            return links.filter(external_reference=referencia)
+
+        links = links.filter(
+            external_reference__startswith='splink:',
+            payer_name=payload.get('payer_name') or 'Cliente',
+            payer_email=(payload.get('payer_email') or '').strip(),
+            created_at__gte=timezone.now() - CheckoutService.JANELA_DO_CLIQUE_REPETIDO,
+        )
+        if description:
+            return links.filter(metadata__description=description)
+        return links.filter(metadata__description__isnull=True)
+
+    @staticmethod
+    def _identificar_pagador_do_link(store_payment, pagador):
+        """Link avulso sem nome aprende quem pagou (CE-2612260588, 26/12).
+
+        Só preenche o que está vazio: o cartão pode ser de outra pessoa, e o que
+        a loja digitou vale mais.
+        """
+        if not pagador or store_payment.order_id:
+            return
+        if not str(store_payment.external_reference).startswith('splink:'):
+            return
+        campos = []
+        if pagador.get('nome') and store_payment.payer_name in ('', 'Cliente'):
+            store_payment.payer_name = pagador['nome'][:255]
+            campos.append('payer_name')
+        if pagador.get('email') and not store_payment.payer_email:
+            store_payment.payer_email = pagador['email'][:254]
+            campos.append('payer_email')
+        if campos:
+            store_payment.save(update_fields=[*campos, 'updated_at'])
 
     @staticmethod
     def _uuid_de_pedido(referencia):

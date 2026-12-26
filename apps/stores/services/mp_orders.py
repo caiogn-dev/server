@@ -559,6 +559,26 @@ def metodo_do_pagamento(pagamento):
     return _TIPO_MP_PARA_METODO.get(tipo)
 
 
+def quem_pagou(pagamento):
+    """Nome e e-mail de quem pagou, como o Mercado Pago informa. '' quando não há.
+
+    No cartão do Checkout Pro o `payer` costuma vir sem nome; quem tem é o
+    titular do cartão. E-mail pode vir mascarado ("XXXXXXXXXXX"): sem @ não serve.
+    """
+    pagamento = pagamento or {}
+    pagador = pagamento.get('payer') or {}
+    nome = ' '.join(
+        parte.strip()
+        for parte in (pagador.get('first_name'), pagador.get('last_name'))
+        if parte and parte.strip()
+    )
+    if not nome:
+        titular = (pagamento.get('card') or {}).get('cardholder') or {}
+        nome = (titular.get('name') or '').strip()
+    email = (pagador.get('email') or '').strip()
+    return {'nome': nome, 'email': email if '@' in email else ''}
+
+
 def extract_pix(body):
     """Puxa QR, ticket e id da resposta da Orders API. {} quando não houver."""
     pagamentos = ((body or {}).get('transactions') or {}).get('payments') or []

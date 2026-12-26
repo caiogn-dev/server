@@ -69,6 +69,7 @@ class ReconcilePixPollerTests(TestCase):
         proc.assert_called_once_with(
             '999001', 'approved', external_reference=str(self.order.id),
             payment_method=None,
+                pagador={'nome': '', 'email': ''},
         )
         view_cls.return_value._send_payment_confirmation_whatsapp.assert_called_once()
 
@@ -81,6 +82,7 @@ class ReconcilePixPollerTests(TestCase):
         proc, view_cls = self._run(_mp_sdk_mock('cancelled'))
         proc.assert_called_once_with(
             '999001', 'cancelled', external_reference=None, payment_method=None,
+                pagador={'nome': '', 'email': ''},
         )
         view_cls.return_value._send_payment_confirmation_whatsapp.assert_not_called()
 

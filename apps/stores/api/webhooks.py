@@ -316,6 +316,7 @@ class MercadoPagoWebhookView(APIView):
                 # descobrem isso agora; sem esta linha o pedido ficava com o
                 # placeholder 'other' na tela do dono.
                 payment_method=mp_orders.metodo_do_pagamento(payment),
+                pagador=mp_orders.quem_pagou(payment),
             )
         except Exception:
             cache.delete(idempotency_key)

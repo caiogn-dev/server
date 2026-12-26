@@ -599,6 +599,7 @@ def reconcile_pending_pix_payments():
                 # O poller vê o mesmo payload do webhook: se ele sabe como o
                 # cliente pagou, o pedido também precisa saber.
                 payment_method=mp_orders.metodo_do_pagamento(payment),
+                pagador=mp_orders.quem_pagou(payment),
             )
         except Exception:
             cache.delete(idempotency_key)
