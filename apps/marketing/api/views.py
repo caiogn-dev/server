@@ -834,7 +834,9 @@ class TemplateVariablesViewSet(viewsets.ViewSet):
         # Get store info
         store_name = 'Loja'
         store_url = 'https://loja.com.br'
-        if store_id:
+        # Só lê a loja se o usuário tiver acesso: sem isso, qualquer autenticado
+        # descobria nome e site de loja alheia passando um store_id qualquer.
+        if store_id and _user_can_use_store(request.user, store_id):
             try:
                 store = Store.objects.get(id=store_id)
                 store_name = store.name
